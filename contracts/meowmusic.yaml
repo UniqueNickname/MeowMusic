@@ -1,0 +1,13 @@
+openapi: 3.0.3
+info:
+  title: MeowMusic
+  version: 1.0.0
+paths:
+  /meowmusic/v1/health:
+    get:
+      operationId: checkMeowMusic
+      summary: Проверить доступность встроенного обработчика MeowMusic
+      security: []
+      responses:
+        '204':
+          description: Обработчик доступен на HTTP-сервере Navidrome.
