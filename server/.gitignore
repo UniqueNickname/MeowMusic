@@ -1,0 +1,5 @@
+/.build/
+/bin/
+/var/
+__pycache__/
+/go.work.sum
