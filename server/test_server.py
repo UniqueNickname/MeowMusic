@@ -1,0 +1,110 @@
+"""End-to-end test against a private, disposable Navidrome database."""
+import hashlib
+import json
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+import unittest
+import urllib.parse
+import urllib.request
+import wave
+from contextlib import contextmanager
+from pathlib import Path
+
+from run import command
+
+
+@contextmanager
+def running(state):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    cmd, env = command(state, None, port)
+    with (state / "test.log").open("ab") as log:
+        proc = subprocess.Popen(cmd, cwd=state, env=env, stdout=log, stderr=log)
+        try:
+            for _ in range(300):
+                if proc.poll() is not None:
+                    raise RuntimeError(f"Server exited: {proc.returncode}")
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=1):
+                        break
+                except OSError:
+                    time.sleep(0.1)
+            else:
+                raise TimeoutError("Server startup")
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+class LocalLibrary(unittest.TestCase):
+    def setUp(self):
+        self.password = secrets.token_hex(16)
+        self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def api(self, method, **params):
+        salt = secrets.token_hex(12)
+        token = hashlib.md5((self.password + salt).encode(), usedforsecurity=False).hexdigest()
+        query = urllib.parse.urlencode(dict(u="local", s=salt, t=token, v="1.16.1",
+                                            c="meowtest", f="json", **params))
+        return f"{self.url}/rest/{method}.view?{query}"
+
+    def search(self):
+        for _ in range(300):
+            with self.http.open(self.api("search3", query="MeowProbe"), timeout=10) as res:
+                data = json.load(res)["subsonic-response"]
+            self.assertEqual(data["status"], "ok", data.get("error"))
+            songs = data["searchResult3"].get("song", [])
+            if songs:
+                self.assertEqual(len(songs), 1)
+                return songs[0]["id"]
+            time.sleep(0.1)
+        self.fail("Startup scan did not index MeowProbe.wav")
+
+    def test_scan_stream_and_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            music = state / "music"
+            music.mkdir()
+            track = music / "MeowProbe.wav"
+            with wave.open(str(track), "wb") as wav:
+                wav.setparams((1, 2, 44100, 0, "NONE", ""))
+                wav.writeframes(bytes(range(256)) * 1024)
+            expected = track.read_bytes()
+            with running(state) as self.url:
+                body = json.dumps(dict(username="local", password=self.password)).encode()
+                req = urllib.request.Request(self.url + "/auth/createAdmin", data=body,
+                                             headers={"Content-Type": "application/json"})
+                with self.http.open(req, timeout=10) as res:
+                    self.assertTrue(200 <= res.status < 300)
+                song = self.search()
+                url = self.api("stream", id=song, format="raw")
+                with self.http.open(url, timeout=10) as res:
+                    self.assertEqual(res.read(), expected)
+                req = urllib.request.Request(self.api("stream", id=song, format="raw"),
+                                             headers={"Range": "bytes=40-95"})
+                with self.http.open(req, timeout=10) as res:
+                    self.assertEqual(res.status, 206)
+                    self.assertEqual(res.read(), expected[40:96])
+            db = state / "data" / "navidrome.db"
+            self.assertTrue(db.is_file())
+            # Header bytes 18 and 19 identify WAL. The system SQLite may be
+            # older than the one Navidrome uses for JSON operators in triggers.
+            with db.open("rb") as stream:
+                header = stream.read(20)
+            self.assertEqual(header[:16], b"SQLite format 3\0")
+            self.assertEqual(header[18:20], b"\x02\x02")
+            with running(state) as self.url:
+                self.assertEqual(self.search(), song)
+
+
+if __name__ == "__main__":
+    unittest.main()
