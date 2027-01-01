@@ -1,0 +1,4 @@
+/.build/
+/bin/
+/var/
+__pycache__/
