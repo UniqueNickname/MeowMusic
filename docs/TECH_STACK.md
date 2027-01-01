@@ -36,18 +36,19 @@ Blood не выбирается как обязательный язык сер�
 
 ## 3. Репозиторий
 
-Предпочтительная организация — монорепозиторий с независимыми сборками компонентов. Пример логической структуры (точные имена директорий не являются контрактом):
+В монорепозитории сервер и клиенты собираются независимо.
 
 ```text
 MeowMusic/
-  server/           # Navidrome и расширения MeowMusic
+  server/
+    navidrome/      # исходники Navidrome, Git subtree
+    meowmusic/      # Go-модуль и точка подключения к Navidrome
+    go.work         # общая сборка серверных модулей
   clients/
     windows/        # Bloodify → MeowMusic Desktop
-    android/        # Kotlin / Compose
+    android/        # AETHER, Kotlin / Compose
   plugins/          # самостоятельные источники
   contracts/        # OpenAPI, события, JSON-RPC, схемы данных
-  deployment/       # конфигурация и упаковка
-  tests/            # сквозные и контрактные тесты
   docs/             # краткая архитектурная документация
   README.md
 ```
