@@ -16,6 +16,8 @@ BUILD = ROOT / ".build"
 VERSION = "0.66.0"
 REV = "759695ae53a36c004b48eb7ba3ddc2b87765c092"
 REPO = "https://github.com/navidrome/navidrome"
+# Extracted executable from navidrome_0.66.0_aarch64.deb in termux-main.
+TERMUX_SHA256 = "b11deaf3fc02f98545ffd707a1bc5427dbe97a296067ffac37aae8477c57517c"
 SHA256 = {
     "windows_amd64.zip": "22da7e2d9592b0e3133110b481f9906ee0d6284c739cd896e9d70e3d8784d088",
     "linux_arm64.tar.gz": "d22225d6ecc7d2783cb00c827d8d4a302b71602beb8df1209b2339ad3f18905e",
@@ -65,13 +67,15 @@ def source(checkout, out):
 
 def host_target():
     arch = platform.machine().lower().replace("x86_64", "amd64").replace("aarch64", "arm64")
+    if "TERMUX_VERSION" in os.environ or os.environ.get("PREFIX", "").endswith("/com.termux/files/usr"):
+        return f"termux_{arch}"
     return f"{platform.system().lower()}_{arch}"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     host = host_target()
-    targets = ["windows_amd64", "linux_amd64", "linux_arm64"]
+    targets = ["windows_amd64", "linux_amd64", "linux_arm64", "termux_arm64"]
     parser.add_argument("--target", default=host, choices=targets)
     parser.add_argument("--archive", type=Path, help="Local upstream release archive")
     parser.add_argument("--source", action="store_true", help="Native Linux build with upstream Makefile")
@@ -83,19 +87,27 @@ def main():
         parser.error("--checkout requires --source")
     if args.target not in targets:
         parser.error("Unsupported host, specify --target")
+    if args.target == "termux_arm64" and args.archive:
+        parser.error("Use pkg install navidrome=0.66.0 on Termux")
     BUILD.mkdir(exist_ok=True)
     dest = ROOT / "bin" / args.target
     dest.mkdir(parents=True, exist_ok=True)
     exe = "navidrome.exe" if args.target.startswith("windows") else "navidrome"
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         out = Path(tmp)
-        if args.source:
+        if args.target == "termux_arm64":
+            binary = Path(os.environ.get("PREFIX", "/data/data/com.termux/files/usr")) / "bin/navidrome"
+            if not binary.is_file() or hashlib.sha256(binary.read_bytes()).hexdigest() != TERMUX_SHA256:
+                raise SystemExit("Install the pinned Termux aarch64 package: pkg install navidrome=0.66.0")
+            shutil.copyfile(binary, out / exe)
+        elif args.source:
             source(args.checkout, out)
         else:
             release(args.target, args.archive, out)
         (out / exe).chmod(0o755)
-        for name in ("LICENSE", exe):
-            (out / name).replace(dest / name)
+        if (out / "LICENSE").exists():
+            (out / "LICENSE").replace(dest / "LICENSE")
+        (out / exe).replace(dest / exe)
     print(dest / exe)
 
 

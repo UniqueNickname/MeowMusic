@@ -25,7 +25,8 @@ def running(state):
     with (state / "test.log").open("ab") as log:
         proc = subprocess.Popen(cmd, cwd=state, env=env, stdout=log, stderr=log)
         try:
-            for _ in range(300):
+            # First boot applies the full migration history, including on slow ARM devices.
+            for _ in range(1200):
                 if proc.poll() is not None:
                     raise RuntimeError(f"Server exited: {proc.returncode}")
                 try:
