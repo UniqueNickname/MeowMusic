@@ -1,6 +1,7 @@
 """End-to-end test against a private, disposable Navidrome database."""
 import hashlib
 import json
+import os
 import secrets
 import socket
 import subprocess
@@ -81,6 +82,10 @@ class LocalLibrary(unittest.TestCase):
                 wav.writeframes(bytes(range(256)) * 1024)
             expected = track.read_bytes()
             with running(state) as self.url:
+                if os.environ.get("MEOWMUSIC_TEST_INTEGRATED") == "1":
+                    with self.http.open(self.url + "/meowmusic/v1/health", timeout=10) as res:
+                        self.assertEqual(res.status, 204)
+                        self.assertEqual(res.read(), b"")
                 body = json.dumps(dict(username="local", password=self.password)).encode()
                 req = urllib.request.Request(self.url + "/auth/createAdmin", data=body,
                                              headers={"Content-Type": "application/json"})

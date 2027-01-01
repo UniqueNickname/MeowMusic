@@ -1,9 +1,9 @@
 name: Server
 on:
   push:
-    paths: ['server/**', '.github/workflows/server.yml']
+    paths: ['server/**', 'contracts/meowmusic.yaml', '.github/workflows/server.yml']
   pull_request:
-    paths: ['server/**', '.github/workflows/server.yml']
+    paths: ['server/**', 'contracts/meowmusic.yaml', '.github/workflows/server.yml']
   workflow_dispatch:
 
 permissions:
@@ -22,8 +22,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python server/build.py --check-upstream
       - name: Verify pinned distribution
-        run: python server/build.py
+        run: python server/build.py --release
       - run: python -m unittest discover -s server -v
       - uses: actions/setup-go@v5
         if: runner.os == 'Linux'
@@ -34,9 +35,19 @@ jobs:
         if: runner.os == 'Linux'
         with:
           node-version: '24.14.0'
+      - name: Test MeowMusic Go module
+        if: runner.os == 'Linux'
+        working-directory: server/meowmusic
+        env:
+          GOWORK: 'off'
+        run: |
+          go vet ./...
+          go test -race ./...
       - name: Build native server and embedded web UI
         if: runner.os == 'Linux'
         run: python server/build.py --source
       - name: Test source build
         if: runner.os == 'Linux'
+        env:
+          MEOWMUSIC_TEST_INTEGRATED: '1'
         run: python server/test_server.py -v
