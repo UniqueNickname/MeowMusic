@@ -1,0 +1,23 @@
+# External agent skills are installed on demand from the pinned manifest.
+/.agents/skills/impeccable/
+/.agents/skills/choreograph/
+/.agents/skills/emil-design-eng/
+/.agents/skills/improve-animations/
+/.agents/skills/ui-ux-pro-max/
+/.agents/skills/adaptive/
+/.agents/skills/jetpack-compose-performance/
+/.agents/skills/navigation-3/
+/.agents/skills/anr-audit-and-fix/
+/.agents/skills/bitmap-memory-analyzer/
+/.agents/skills/android-profiler/
+/.agents/skills/edge-to-edge/
+/.agents/skills/testing-setup/
+/.agents/skills/golang-concurrency/
+/.agents/skills/golang-context/
+/.agents/skills/golang-database/
+/.agents/skills/golang-error-handling/
+/.agents/skills/golang-how-to/
+/.agents/skills/golang-observability/
+/.agents/skills/golang-performance/
+/.agents/skills/golang-security/
+/.agents/skills/golang-testing/
