@@ -1,0 +1,17 @@
+Address = "127.0.0.1"
+Port = 4533
+EnableExternalServices = false
+EnableInsightsCollector = false
+EnableGravatar = false
+EnableSharing = false
+EnableLogRedacting = true
+
+[Plugins]
+Enabled = false
+
+[Scanner]
+Enabled = true
+ScanOnStartup = true
+Schedule = "@every 1h"
+WatcherWait = "5s"
+PurgeMissing = "never"
