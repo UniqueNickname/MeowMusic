@@ -45,18 +45,20 @@ python3 -m unittest discover -s server -v
 
 Скрипт сверяет ревизию тега, устанавливает зависимости интерфейса через `npm ci`, вызывает upstream `make build` с CGO и штатными тегами `netgo,sqlite_fts5`. Зависимости зафиксированы в `go.mod`, `go.sum` и `ui/package-lock.json`. Для локального зеркала с тегом `v0.66.0` добавьте `--checkout /path/to/navidrome`. Go и npm требуют доступ к зависимостям либо предварительно заполненные кэши. Побайтовое совпадение локальной компиляции с релизом не гарантируется. Оба способа подготовки заменяют бинарник текущей платформы, поэтому перед сборкой остановите сервер.
 
-## Termux ARM64
+## Развёртывание на Linux
 
-В Termux используется [пакет для Android](https://github.com/termux/termux-packages/blob/master/packages/navidrome/build.sh) из termux-main. Его зависимости включают TagLib и FFmpeg. Храните репозиторий, исполняемые файлы и SQLite в приватном каталоге Termux под `$HOME`. Из корня проекта выполните
+Для NAS, мини-ПК или VPS выберите бинарник под архитектуру ОС. Команда `uname -m` показывает `x86_64` для `linux_amd64` и `aarch64` для `linux_arm64`. Для Raspberry Pi нужна 64-битная Linux-система.
+
+На хост достаточно перенести исполняемый файл, LICENSE и `navidrome.toml`. Python, Node.js и Go на целевой машине для запуска не нужны. Пример для отдельного системного пользователя с правом чтения `/srv/music` и записи в каталоги состояния и кэша ниже. Скопируйте бинарник и конфигурацию в `/opt/meowmusic/`, сохраните право исполнения бинарника.
 
 ```sh
-pkg install python navidrome=0.66.0
-python server/build.py
-python -m unittest discover -s server -v
-python server/run.py
+export ND_MUSICFOLDER=/srv/music
+export ND_DATAFOLDER=/var/lib/meowmusic
+export ND_CACHEFOLDER=/var/cache/meowmusic
+exec /opt/meowmusic/navidrome --configfile /opt/meowmusic/navidrome.toml
 ```
 
-Скрипт сверяет SHA-256 установленного бинарника и копирует его в `bin/termux_arm64/`. Если зеркало уже обновило пакет, используйте сохранённый `navidrome_0.66.0_aarch64.deb` с SHA-256 `99386af219ef7201a73ced97ff82cbec25af1cb681448306bcacce55843a98ef` и установите через `apt install ./navidrome_0.66.0_aarch64.deb`. Для общей папки музыки Android после предоставления доступа через `termux-setup-storage` используйте `--music "$HOME/storage/music"`.
+Размещайте SQLite на локальной файловой системе хоста. Музыку можно подключить с сетевого хранилища. Перед запуском убедитесь, что папка смонтирована и доступна. С удалённого компьютера к локальному веб-плееру можно подключиться через SSH-туннель `ssh -L 4533:127.0.0.1:4533 user@host`.
 
 ## Проверка
 
