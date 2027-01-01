@@ -1,0 +1,183 @@
+{
+  "schema_version": 1,
+  "layout": "vendored",
+  "sources": [
+    {
+      "repository": "pbakaus/impeccable",
+      "revision": "9675a0585dc029209807bc9cf8ae61a3a0999ca2",
+      "group": "design",
+      "skills": [
+        {
+          "name": "impeccable",
+          "upstream_path": ".agents/skills/impeccable",
+          "local_path": ".agents/skills/impeccable"
+        }
+      ],
+      "notices": [
+        ".agents/third-party-notices/pbakaus/impeccable/LICENSE",
+        ".agents/third-party-notices/pbakaus/impeccable/NOTICE.md"
+      ]
+    },
+    {
+      "repository": "emilkowalski/skills",
+      "revision": "68bb9f8d35d914dc699e2e2e0540ab88d80f3717",
+      "group": "design",
+      "skills": [
+        {
+          "name": "choreograph",
+          "upstream_path": "skills/choreograph",
+          "local_path": ".agents/skills/choreograph"
+        },
+        {
+          "name": "emil-design-eng",
+          "upstream_path": "skills/emil-design-eng",
+          "local_path": ".agents/skills/emil-design-eng"
+        },
+        {
+          "name": "improve-animations",
+          "upstream_path": "skills/improve-animations",
+          "local_path": ".agents/skills/improve-animations"
+        }
+      ],
+      "notices": [
+        ".agents/third-party-notices/emilkowalski/skills/LICENSE"
+      ]
+    },
+    {
+      "repository": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "revision": "c5bf3c9af7498dd38ffc0cf74b3c244208d42ea6",
+      "group": "design",
+      "skills": [
+        {
+          "name": "ui-ux-pro-max",
+          "upstream_path": ".claude/skills/ui-ux-pro-max",
+          "local_path": ".agents/skills/ui-ux-pro-max"
+        }
+      ],
+      "notices": [
+        ".agents/third-party-notices/nextlevelbuilder/ui-ux-pro-max-skill/LICENSE"
+      ]
+    },
+    {
+      "repository": "android/skills",
+      "revision": "c3391a1fd07434c7d4e4b34838cbca26e5f569d0",
+      "group": "android",
+      "skills": [
+        {
+          "name": "adaptive",
+          "upstream_path": "jetpack-compose/adaptive",
+          "local_path": ".agents/skills/adaptive"
+        },
+        {
+          "name": "jetpack-compose-performance",
+          "upstream_path": "jetpack-compose/jetpack-compose-performance",
+          "local_path": ".agents/skills/jetpack-compose-performance"
+        },
+        {
+          "name": "navigation-3",
+          "upstream_path": "navigation/navigation-3",
+          "local_path": ".agents/skills/navigation-3"
+        },
+        {
+          "name": "anr-audit-and-fix",
+          "upstream_path": "performance/anr-audit-and-fix",
+          "local_path": ".agents/skills/anr-audit-and-fix"
+        },
+        {
+          "name": "bitmap-memory-analyzer",
+          "upstream_path": "performance/bitmap-memory-analyzer",
+          "local_path": ".agents/skills/bitmap-memory-analyzer"
+        },
+        {
+          "name": "android-profiler",
+          "upstream_path": "profilers/android-profiler",
+          "local_path": ".agents/skills/android-profiler"
+        },
+        {
+          "name": "edge-to-edge",
+          "upstream_path": "system/edge-to-edge",
+          "local_path": ".agents/skills/edge-to-edge"
+        },
+        {
+          "name": "testing-setup",
+          "upstream_path": "testing/testing-setup",
+          "local_path": ".agents/skills/testing-setup"
+        }
+      ],
+      "notices": [
+        ".agents/third-party-notices/android/skills/LICENSE.txt"
+      ]
+    },
+    {
+      "repository": "samber/cc-skills-golang",
+      "revision": "1b7e24ca9d0f8eca70064ebb4ce81d5b0dfbb0b0",
+      "group": "server",
+      "skills": [
+        {
+          "name": "golang-concurrency",
+          "upstream_path": "skills/golang-concurrency",
+          "local_path": ".agents/skills/golang-concurrency"
+        },
+        {
+          "name": "golang-context",
+          "upstream_path": "skills/golang-context",
+          "local_path": ".agents/skills/golang-context"
+        },
+        {
+          "name": "golang-database",
+          "upstream_path": "skills/golang-database",
+          "local_path": ".agents/skills/golang-database"
+        },
+        {
+          "name": "golang-error-handling",
+          "upstream_path": "skills/golang-error-handling",
+          "local_path": ".agents/skills/golang-error-handling"
+        },
+        {
+          "name": "golang-how-to",
+          "upstream_path": "skills/golang-how-to",
+          "local_path": ".agents/skills/golang-how-to"
+        },
+        {
+          "name": "golang-observability",
+          "upstream_path": "skills/golang-observability",
+          "local_path": ".agents/skills/golang-observability"
+        },
+        {
+          "name": "golang-performance",
+          "upstream_path": "skills/golang-performance",
+          "local_path": ".agents/skills/golang-performance"
+        },
+        {
+          "name": "golang-security",
+          "upstream_path": "skills/golang-security",
+          "local_path": ".agents/skills/golang-security"
+        },
+        {
+          "name": "golang-testing",
+          "upstream_path": "skills/golang-testing",
+          "local_path": ".agents/skills/golang-testing"
+        }
+      ],
+      "notices": [
+        ".agents/third-party-notices/samber/cc-skills-golang/LICENSE"
+      ]
+    },
+    {
+      "repository": "anomalyco/blood",
+      "revision": "f3fc22cb0beab5bef698feaf274a7d472deb61af",
+      "version": "0.0.23",
+      "group": "windows",
+      "skills": [
+        {
+          "name": "blood",
+          "upstream_path": "skills/blood",
+          "local_path": ".agents/skills/blood"
+        }
+      ],
+      "notices": [
+        ".agents/third-party-notices/anomalyco/blood/LICENSE"
+      ]
+    }
+  ]
+}

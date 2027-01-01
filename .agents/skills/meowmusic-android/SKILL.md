@@ -7,7 +7,7 @@ description: Use for Kotlin, Jetpack Compose, Android Media3, background playbac
 
 Read [CLIENTS.md](../../../docs/CLIENTS.md). Build native Compose/Media3 features using pinned Android dependencies. Do not transplant desktop/web layouts or implement server-owned business rules.
 
-Choose official Google skills as applicable, installing by name if needed:
+Load only the applicable vendored official Google skills:
 
 - Compose performance/layout: `jetpack-compose-performance`, `adaptive`, `edge-to-edge`.
 - Navigation: `navigation-3` (only when compatible with the project's pinned navigation stack).

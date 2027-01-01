@@ -7,7 +7,7 @@ description: Use for original MeowMusic desktop/mobile designs, visual systems, 
 
 Read [CLIENTS.md](../../../docs/CLIENTS.md) for platform boundaries and existing design tokens or mockups if present. Desktop and Android are independent products with shared identity, not the same layout at different sizes. Do not restore Ambient Glass or copy Bloodify's visual identity by default.
 
-Select only the needed external skill; install by name if missing:
+Load only the relevant vendored skill from `.agents/skills/`:
 
 | Skill | When |
 | --- | --- |
