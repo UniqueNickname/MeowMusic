@@ -28,6 +28,7 @@ SHA256 = {
 def release(target, archive, out):
     suffix = target + (".zip" if target.startswith("windows") else ".tar.gz")
     name = f"navidrome_{VERSION}_{suffix}"
+    downloaded = False
     if not archive:
         archive = BUILD / name
         if not archive.exists():
@@ -35,9 +36,12 @@ def release(target, archive, out):
             with urllib.request.urlopen(url, timeout=120) as response:
                 with (out / name).open("wb") as stream:
                     shutil.copyfileobj(response, stream)
-            (out / name).replace(archive)
+            archive = out / name
+            downloaded = True
     if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256[suffix]:
         raise SystemExit(f"SHA256 mismatch: {archive}")
+    if downloaded:
+        archive = archive.replace(BUILD / name)
     if suffix.endswith(".zip"):
         with zipfile.ZipFile(archive) as bundle:
             for name in ("navidrome.exe", "LICENSE"):

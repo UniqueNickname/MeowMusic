@@ -1,6 +1,7 @@
 """Start the local server with isolated data, cache and music directories."""
 import argparse
 import os
+import subprocess
 from pathlib import Path
 
 from build import ROOT, host_target
@@ -37,4 +38,12 @@ if __name__ == "__main__":
     state = args.state.resolve()
     cmd, env = command(state, args.music.resolve() if args.music else None, args.port)
     os.chdir(state)
+    if os.name == "nt":
+        # Windows execve returns the console to the shell before Navidrome exits.
+        with subprocess.Popen(cmd, env=env) as server:
+            try:
+                raise SystemExit(server.wait())
+            except KeyboardInterrupt:
+                # The child receives the same console Ctrl+C.
+                raise SystemExit(server.wait())
     os.execve(cmd[0], cmd, env)
