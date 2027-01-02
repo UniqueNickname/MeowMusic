@@ -1,0 +1,185 @@
+package meowmusic
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/mattn/go-sqlite3"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
+)
+
+//go:embed 001.sql
+var initial string
+
+type Catalog struct{ db *sql.DB }
+
+func Open(ctx context.Context, filename string) (*Catalog, error) {
+	filename, err := filepath.Abs(filename)
+	if err != nil {
+		return nil, err
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(filename), RawQuery: "_foreign_keys=on&_busy_timeout=5000&_journal_mode=WAL&_txlock=immediate"}
+	if filepath.VolumeName(filename) != "" {
+		u.Path = "/" + u.Path
+	}
+	db, err := sql.Open("sqlite3", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	if err = migrate(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate catalog: %w", err)
+	}
+	return &Catalog{db}, nil
+}
+
+func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	migrations := []string{initial}
+	if version < 0 || version > len(migrations) {
+		return fmt.Errorf("unsupported catalog version %d", version)
+	}
+	for i := version; i < len(migrations); i++ {
+		if _, err = tx.ExecContext(ctx, migrations[i]); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+func (c *Catalog) Close() error { return c.db.Close() }
+func normalize(s string) string {
+	return norm.NFKC.String(cases.Fold().String(norm.NFKC.String(strings.TrimSpace(s))))
+}
+
+type Name struct {
+	Name      string `json:"name"`
+	Language  string `json:"language"`
+	Script    string `json:"script"`
+	Category  string `json:"category"`
+	Source    string `json:"source"`
+	Preferred bool   `json:"preferred"`
+}
+type Reference struct {
+	Source string `json:"source"`
+	Scope  string `json:"scope"`
+	ID     string `json:"id"`
+}
+type Credit struct {
+	Artist string `json:"artist"`
+	Role   string `json:"role"`
+}
+type Slot struct {
+	Track    string `json:"track"`
+	Disc     int    `json:"disc"`
+	Position int    `json:"position"`
+}
+type Entry struct {
+	Kind       string      `json:"kind"`
+	Names      []Name      `json:"names"`
+	References []Reference `json:"references"`
+	Credits    []Credit    `json:"credits"`
+	Tracks     []Slot      `json:"tracks"`
+	Group      string      `json:"group"`
+	Date       string      `json:"date"`
+	Type       string      `json:"type"`
+	Censorship string      `json:"censorship"`
+}
+
+var errInvalid = errors.New("invalid catalog entry")
+var errConflict = errors.New("conflicting catalog data")
+
+func constraint(err error) error {
+	var e sqlite3.Error
+	if errors.As(err, &e) && e.Code == sqlite3.ErrConstraint {
+		return errConflict
+	}
+	return err
+}
+func (c *Catalog) Resolve(ctx context.Context, kind string, ref Reference) (string, error) {
+	var id string
+	err := c.db.QueryRowContext(ctx, "SELECT entity_id FROM external_reference WHERE source=? AND scope=? AND kind=? AND external_id=?", ref.Source, ref.Scope, kind, ref.ID).Scan(&id)
+	return id, err
+}
+
+// Create publishes a confirmed entry atomically. Names never infer identity.
+func (c *Catalog) Create(ctx context.Context, e Entry) (string, error) {
+	if len(e.Names) == 0 || e.Kind != "album" && (len(e.Tracks) > 0 || e.Group != "" || e.Date != "" || e.Type != "") ||
+		e.Kind != "album" && e.Kind != "track" && len(e.Credits) > 0 || e.Kind != "track" && e.Censorship != "" {
+		return "", errInvalid
+	}
+	if e.Censorship == "" {
+		e.Censorship = "unknown"
+	}
+	uid, err := uuid.NewV7()
+	if err != nil {
+		return "", err
+	}
+	id := uid.String()
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	exec := func(q string, args ...any) error { _, err := tx.ExecContext(ctx, q, args...); return constraint(err) }
+	if err = exec("INSERT INTO entity VALUES(?,?,?,?,?)", id, e.Kind, e.Date, e.Type, e.Censorship); err != nil {
+		return "", err
+	}
+	for _, n := range e.Names {
+		if normalize(n.Name) == "" {
+			return "", errInvalid
+		}
+		if n.Category == "" {
+			n.Category = "original"
+		}
+		if n.Source == "" {
+			n.Source = "manual"
+		}
+		if err = exec("INSERT INTO name_variant VALUES(?,?,?,?,?,?,?,1,?)", id, n.Name, normalize(n.Name), n.Language, n.Script, n.Source, n.Category, n.Preferred); err != nil {
+			return "", err
+		}
+	}
+	for _, ref := range e.References {
+		if err = exec("INSERT INTO external_reference VALUES(?,?,?,?,?)", ref.Source, ref.Scope, e.Kind, ref.ID, id); err != nil {
+			return "", err
+		}
+	}
+	for _, cr := range e.Credits {
+		if err = exec("INSERT INTO credit VALUES(?,(SELECT id FROM entity WHERE id=? AND kind='artist'),?)", id, cr.Artist, cr.Role); err != nil {
+			return "", err
+		}
+	}
+	for _, s := range e.Tracks {
+		if err = exec("INSERT INTO release_track VALUES(?,(SELECT id FROM entity WHERE id=? AND kind='track'),?,?)", id, s.Track, s.Disc, s.Position); err != nil {
+			return "", err
+		}
+	}
+	if e.Group != "" {
+		if err = exec("INSERT INTO edition VALUES(?,(SELECT id FROM entity WHERE id=? AND kind='group'))", id, e.Group); err != nil {
+			return "", err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return "", err
+	}
+	return id, nil
+}
