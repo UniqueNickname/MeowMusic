@@ -144,6 +144,7 @@ internal object AudioStore {
 class Downloads(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val source: String,
     /** A song's words as LRC, for its file's tags, when they're known; null otherwise. */
     private val lyricsOf: suspend (Track) -> String? = { null },
     /** A song's cover as a JPEG, for its file's tags; null when it can't be had. */
@@ -185,11 +186,13 @@ class Downloads(
                 files.entries
             }
             publish()
-            manager.addListener(object : DownloadManager.Listener {
+            val listener = object : DownloadManager.Listener {
                 override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) { asks.trySend(Unit) }
                 override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) { asks.trySend(Unit) }
                 override fun onInitialized(downloadManager: DownloadManager) { asks.trySend(Unit) }
-            })
+            }
+            manager.addListener(listener)
+            coroutineContext[Job]!!.invokeOnCompletion { manager.removeListener(listener) }
             launch {
                 files.prune()
                 files.entries.collect { publish() }
@@ -266,6 +269,7 @@ class Downloads(
         read.keys.retainAll(all.mapTo(HashSet()) { it.request.id })
         val map = LinkedHashMap<MediaId, Entry>()
         for (d in all) {
+            if (MediaId(d.request.id).source != source) continue
             val status = statusOf(d) ?: continue
             val data = d.request.data
             val track = read[d.request.id]?.takeIf { it.first.contentEquals(data) }?.second
@@ -308,6 +312,9 @@ class Downloads(
      * store, kept and playing, and isn't tried again this session.
      */
     private fun exportWhole() {
+        // Public MediaStore files would be rediscovered by every other profile.
+        // Leave server downloads in Media3's private, profile-keyed store.
+        if (source.startsWith("meowmusic.")) return
         if (exporter?.isActive == true) return
         exporter = scope.launch {
             while (isActive) {

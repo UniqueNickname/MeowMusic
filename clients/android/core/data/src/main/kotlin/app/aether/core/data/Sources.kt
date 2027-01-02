@@ -235,7 +235,8 @@ class Settings(context: Context) {
 
     private fun flag(key: String, default: Boolean) = MutableStateFlow(prefs.getBoolean(key, default))
 
-    private val _onboarded = flag(ONBOARDED, false)
+    private val device = context.applicationContext.getSharedPreferences("aether", Context.MODE_PRIVATE)
+    private val _onboarded = MutableStateFlow(device.getBoolean(ONBOARDED, false))
     val onboarded: StateFlow<Boolean> = _onboarded.asStateFlow()
 
     private val _haptics = flag(HAPTICS, true)
@@ -433,7 +434,10 @@ class Settings(context: Context) {
     fun asked(permission: String): Boolean = prefs.getBoolean("asked:$permission", false)
     fun markAsked(permission: String) = prefs.edit().putBoolean("asked:$permission", true).apply()
 
-    fun setOnboarded() = set(ONBOARDED, true, _onboarded)
+    fun setOnboarded() {
+        device.edit().putBoolean(ONBOARDED, true).apply()
+        _onboarded.value = true
+    }
     fun setHaptics(on: Boolean) = set(HAPTICS, on, _haptics)
     fun setReduceMotion(on: Boolean) = set(REDUCE_MOTION, on, _reduceMotion)
     fun setEfficient(on: Boolean) = set(EFFICIENT, on, _efficient)

@@ -73,6 +73,8 @@ import android.os.Bundle
 
 /** What the service needs from the app: streams, a place for the queue, a record of plays. */
 interface PlaybackEnvironment {
+    val profileKey: String get() = "guest"
+
     /**
      * The audio for [id]. Listening, with the whole [track] in hand, an exact copy from one of the
      * listener's own sources may be chosen; read again without it, the same choice. Keeping is the
@@ -156,6 +158,22 @@ interface PlaybackEnvironment {
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
+    private val destroyed = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    companion object {
+        private var running: PlaybackService? = null
+
+        /** Called on the main thread after the account's controller disconnects. */
+        suspend fun endSession() {
+            val service = running ?: return
+            service.player.pause()
+            service.session?.release()
+            service.session = null
+            service.stopSelf()
+            service.destroyed.await()
+        }
+    }
+
     private val scope = MainScope()
     private lateinit var env: PlaybackEnvironment
 
@@ -219,6 +237,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        running = this
         env = application as PlaybackEnvironment
         output = OutputRoute(this).also { it.start() }
         // Lossless songs to a USB DAC untouched, while the listener has asked for it (BitChord's).
@@ -409,6 +428,8 @@ class PlaybackService : MediaLibraryService() {
         spare = null
         scope.cancel()
         super.onDestroy()
+        if (running === this) running = null
+        destroyed.complete(Unit)
     }
 
     /**

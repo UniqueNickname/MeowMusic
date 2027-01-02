@@ -194,6 +194,8 @@ abstract class AetherDatabase : RoomDatabase() {
     abstract fun queue(): QueueDao
 
     companion object {
+        fun closeProfile(database: AetherDatabase) = database.close()
+
         fun open(context: Context): AetherDatabase =
             Room.databaseBuilder(context, AetherDatabase::class.java, context.getDatabasePath("aether.db").absolutePath)
                 .setDriver(BundledSQLiteDriver())

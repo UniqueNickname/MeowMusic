@@ -3,6 +3,12 @@ package app.aether
 import app.aether.core.model.CanvasProvider
 import app.aether.ui.player.isVideo
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
+import app.aether.player.PlaybackService
+import app.aether.player.WidgetState
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.app.PendingIntent
 import android.content.Intent
 import app.aether.core.data.DatabaseQueueStore
@@ -61,35 +67,36 @@ import app.aether.update.UpdateCenter
 import app.aether.transfer.Transfer
 
 /** Everything the app is made of, built once. Screens reach it through `LocalContainer`. */
-class Container(app: Application) {
+class Container(private val app: AetherApp, val online: Online) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val account = Account(app)
-    fun session() = account.session.value?.let(Session::decode)
+    private val slot = SessionSlot(account.session.value?.let(Session::decode), account::signIn)
+    fun session() = slot.current
+    val meow = MeowMusic(OkHttpClient(), slot)
+    private val profile = ProfileContext(app, meow.id)
+
+    suspend fun changeAccount(next: Session?) = app.changeAccount(this, next)
+
+    fun replaceCredentials(next: Session?) {
+        slot.close {
+            if (next == null) account.signOut() else account.signIn(next.encode())
+        }
+        http.dispatcher.cancelAll()
+    }
     val http: OkHttpClient = OkHttpClient.Builder()
         .followRedirects(false)
-        .addNetworkInterceptor(MediaAuthorization(::session))
-        .addInterceptor { chain ->
-            val url = chain.request().url
-            // No direct requests to upstream metadata, lyrics or update services.
-            val base = session()?.base
-            if (base != null && url.toString().startsWith("$base/meowmusic/v1/")) {
-                chain.proceed(chain.request())
-            } else {
-                throw java.io.IOException("Not a MeowMusic endpoint")
-            }
-        }
+        .addNetworkInterceptor(MediaAuthorization(slot))
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
-    val settings = Settings(app)
+    val settings = Settings(profile)
     val equaliser = EqualiserStore(app, scope)
-    val database = AetherDatabase.open(app)
+    val database = AetherDatabase.open(profile)
     val library = Library(database)
     val queueStore = DatabaseQueueStore(database)
 
-    val meow = MeowMusic(OkHttpClient(), ::session)
     // Kept songs written out to the Music folder are AETHER's own: listed under Kept, not twice.
-    val local = LocalSource(app) { uri -> downloads.files.isKept(uri) }
+    val local = LocalSource(profile) { uri -> downloads.files.isKept(uri) }
     val sources = SourceManager(listOf(meow, local), primaryId = meow.id)
     val catalog = Catalog()
 
@@ -97,23 +104,19 @@ class Container(app: Application) {
     fun askHomeAhead() = catalog.askAhead(HomeKey, scope) { sources.primary.home() }
 
     /** What each catalogue playlist holds, as last seen, for its kept songs to be found offline. */
-    val snapshots = PlaylistSnapshots(app)
+    val snapshots = PlaylistSnapshots(profile, scope)
 
-    /** Whether the phone can reach the internet now. */
-    val online = Online(app)
-    val accountPlaylists by lazy { AccountPlaylists(app, scope, account, sources, library, online, linked = { playlistSync.linkedRemotes() }) }
+    val accountPlaylists by lazy { AccountPlaylists(profile, scope, account, sources, library, online, linked = { playlistSync.linkedRemotes() }) }
 
     /** Playlists and Liked songs kept in step with the listener's YouTube Music account, each while its sync key is on. */
-    val playlistSync by lazy { PlaylistSync(app, scope, account, sources, library, online) }
+    val playlistSync by lazy { PlaylistSync(profile, scope, account, sources, library, online) }
     val playback = PlaybackConnection(app, scope)
 
-    /**
-     * Songs kept on the phone to play offline, each a file in the listener's Music folder with its
-     * words and cover in its tags (the words only when timed lyrics are on, the cover as the source has it).
-     */
+    /** Server downloads stay in the app-private Media3 store under the profile's source ID. */
     val downloads = Downloads(
-        app,
+        profile,
         scope,
+        source = meow.id,
         lyricsOf = { t ->
             // A video is kept without words, as it plays without them.
             if (t.isVideo) null else {
@@ -141,13 +144,13 @@ class Container(app: Application) {
     val localLyrics = LocalLyrics(app, local, settings) { id -> downloads.keptFile(id) }
 
     /** Kept playlists and albums go on being kept: what's added to them later comes down on Wi-Fi. */
-    val keepSync = KeepSync(app, scope, sources, library, downloads, settings).also { it.start() }
+    val keepSync = KeepSync(profile, scope, sources, library, downloads, settings).also { it.start() }
 
     /** AETHER's own updates, from its GitHub releases (PODIUM's update check), off the main thread. */
     val updates: UpdateCenter = UpdateCenter.of(app, CoroutineScope(SupervisorJob() + Dispatchers.IO))
 
     /** Playlists in and out: files, public playlists' links, AETHER's own file (core:transfer). */
-    val transfer by lazy { Transfer(app, scope, library, sources, local, http, online) { updates.version } }
+    val transfer by lazy { Transfer(profile, scope, library, sources, local, http, online) { updates.version } }
 
     // API v1 supplies static cover URLs only. Keep the existing UI fallback to the
     // cover and local lyrics without sending the listener's catalogue to other services.
@@ -165,14 +168,33 @@ class Container(app: Application) {
     }
     val lyrics = LyricsRepository(
         provider = LyricsChain({ emptyList() }),
-        cache = FileLyricsCache(File(app.cacheDir, "lyrics")),
+        cache = FileLyricsCache(File(profile.cacheDir, "lyrics")),
         consent = { false },
     )
 }
 
 class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Factory {
-    lateinit var container: Container
-        private set
+    private val active = mutableStateOf<Container?>(null)
+    val container: Container get() = checkNotNull(active.value)
+    private val online by lazy { Online(this) }
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val switching = Mutex()
+
+    // Keep the old environment installed until the service has saved its queue.
+    internal suspend fun changeAccount(previous: Container, next: Session?) =
+        withContext(applicationScope.coroutineContext) {
+            switching.withLock {
+                if (container !== previous) return@withLock
+                withContext(Dispatchers.IO) { previous.replaceCredentials(next) }
+                previous.playback.release()
+                previous.scope.cancel()
+                PlaybackService.endSession()
+                WidgetState.save(this@AetherApp, WidgetState.EMPTY)
+                installProfile()
+                widgetsChanged()
+                applicationScope.launch(Dispatchers.IO) { AetherDatabase.closeProfile(previous.database) }
+            }
+        }
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate() {
@@ -182,7 +204,11 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
         // (content capture), and to feed it Compose walked the whole page, on the main thread, some thirty
         // times in every slide between rooms. Neither TalkBack nor autofill is part of it.
         androidx.compose.ui.contentcapture.ContentCaptureManager.isEnabled = false
-        container = Container(this)
+        installProfile()
+    }
+
+    private fun installProfile() {
+        active.value = Container(this, online)
         keepCoversOffline()
         // A widget whose cover couldn't be had is drawn again when the connection comes back (one that's whole isn't sent again).
         container.scope.launch { container.online.now.drop(1).collect { up -> if (up) app.aether.widget.MediaWidget.refresh(this@AetherApp) } }
@@ -233,6 +259,7 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
     override fun invalidate(id: MediaId) = container.sources.invalidate(id)
     override fun keptFile(id: MediaId): android.net.Uri? = container.downloads.keptFile(id)
     override fun knownTrack(id: MediaId): Track? = container.downloads.entries.value[id]?.track?.takeIf { it.title.isNotBlank() }
+    override val profileKey: String get() = container.meow.id
     override val queueStore: QueueStore get() = container.queueStore
     override val recorder: PlayRecorder get() = container.library
     override val http: OkHttpClient get() = container.http
@@ -267,7 +294,7 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
 
     override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
         .components {
-            add(OkHttpNetworkFetcherFactory(callFactory = { container.http }))
+            add(OkHttpNetworkFetcherFactory(callFactory = { okhttp3.Call.Factory { request -> container.http.newCall(request) } }))
             add(AudioArtFetcher.Factory(context))
         }
         .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.33).build() }

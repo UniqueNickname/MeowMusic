@@ -27,7 +27,7 @@ object M3u {
             val words = listOfNotNull(oneLine(t.artistLine).takeIf { it.isNotEmpty() }, oneLine(t.title)).joinToString(" - ")
             append("#EXTINF:").append(seconds).append(',').append(words).append('\n')
             t.album?.title?.let { append("#EXTALB:").append(oneLine(it)).append('\n') }
-            if (t.id.source == "meowmusic") {
+            if (t.id.source.startsWith("meowmusic.")) {
                 append(t.id.value).append('\n')
                 continue
             }

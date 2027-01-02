@@ -48,7 +48,7 @@ class LocalSource(
     /** Files that belong elsewhere in AETHER (kept songs, under Kept), by their media store address: not listed here. */
     private val hidden: (String) -> Boolean = { false },
 ) : MusicSource, PhoneLibrary {
-    private val context = context.applicationContext
+    private val context = context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = this.context.getSharedPreferences("local_source", Context.MODE_PRIVATE)
 

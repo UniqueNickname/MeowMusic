@@ -25,12 +25,12 @@ import java.io.File
  *
  * It's read off the main thread as the app starts, and is empty until then.
  */
-class PlaylistSnapshots(context: Context) {
+class PlaylistSnapshots(context: Context, parent: CoroutineScope) {
     /** [keptAt]: when songs were first kept from it, which is when it came into the library (0 if before that was noted). */
     data class Snapshot(val playlist: Playlist, val songs: List<MediaId>, val keptFrom: Boolean, val keptAt: Long = 0)
 
     private val file = File(context.filesDir, "playlist-snapshots.json")
-    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val io = CoroutineScope(parent.coroutineContext + Dispatchers.IO)
     private val _all = MutableStateFlow<Map<MediaId, Snapshot>>(emptyMap())
     val all: StateFlow<Map<MediaId, Snapshot>> = _all.asStateFlow()
 

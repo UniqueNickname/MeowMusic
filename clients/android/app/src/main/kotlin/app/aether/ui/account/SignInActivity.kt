@@ -64,8 +64,7 @@ class SignInActivity : ComponentActivity() {
                             when (val result = container.meow.login(address, user.trim(), password)) {
                                 is Outcome.Ok -> {
                                     try {
-                                        container.account.signIn(result.value.encode())
-                                        container.catalog.clear()
+                                        container.changeAccount(result.value)
                                         password = ""
                                         finish()
                                     } catch (_: Exception) {

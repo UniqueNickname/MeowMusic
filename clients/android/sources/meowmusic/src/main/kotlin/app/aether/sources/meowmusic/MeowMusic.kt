@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okio.ByteString.Companion.encodeUtf8
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -17,16 +18,30 @@ import okhttp3.Response
 private const val API = "/meowmusic/v1"
 private const val HEADER = "X-ND-Authorization"
 private const val LIMIT = 50
+private val TOKEN = Regex("[A-Za-z0-9._~-]+")
 private val mediaPath = Regex("$API/(tracks|albums)/[a-fA-F0-9-]{36}/(cover|stream)")
 
 class Session(val base: String, val username: String, private val token: String) {
+    // The local namespace is stable across JWT renewals. The UUID remains the
+    // MediaId key and is the only identifier sent in API paths.
+    val profile = buildJsonArray { add(base); add(username) }.toString().encodeUtf8().sha256().hex()
+    val source = "meowmusic.$profile"
+
+    internal fun renewed(header: String): Session? {
+        val raw = header.trim()
+        val value = if (raw.startsWith("Bearer ", true)) raw.substringAfter(' ').trim() else raw
+        if (value == token || value.equals("Bearer", true) || !TOKEN.matches(value)) return null
+        return Session(base, username, value)
+    }
+
     fun encode() = buildJsonObject {
         put("base", base)
         put("username", username)
         put("token", token)
     }.toString()
 
-    fun authorize(request: Request) = request.newBuilder().header(HEADER, "Bearer $token").build()
+    internal fun authorize(request: Request) =
+        request.newBuilder().header(HEADER, "Bearer $token").tag(Session::class.java, this).build()
 
     companion object {
         fun decode(raw: String): Session {
@@ -36,25 +51,49 @@ class Session(val base: String, val username: String, private val token: String)
     }
 }
 
-// Media3, Cast's local proxy and Coil share this client. Re-evaluate the session on
-// every network hop (including Range requests), never store tokens in media metadata.
-class MediaAuthorization(private val session: () -> Session?) : Interceptor {
+/** One login lifetime. Late responses cannot roll back a rotation or revive a closed session. */
+class SessionSlot(initial: Session?, private val persist: (String) -> Unit) {
+    @Volatile var current = initial
+        private set
+
+    @Synchronized fun refresh(sent: Session, header: String?) {
+        if (current !== sent || header == null) return
+        val updated = sent.renewed(header) ?: return
+        persist(updated.encode())
+        current = updated
+    }
+
+    @Synchronized fun close(replace: () -> Unit = {}) {
+        replace()
+        current = null
+    }
+}
+
+// Run on each network exchange, including Media3 ranges and Coil image requests.
+// URL fragments distinguish local image cache entries and never travel over HTTP.
+class MediaAuthorization(private val slot: SessionSlot) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val active = session()
-        val url = request.url.toString()
-        val media = active != null && url.startsWith(active.base + API + "/") &&
-            mediaPath.matches(url.removePrefix(active.base))
-        return chain.proceed(if (media) active!!.authorize(request) else request)
+        val active = slot.current ?: throw IOException("Signed out")
+        val url = request.url.newBuilder().fragment(null).build().toString()
+        if (!url.startsWith(active.base + API + "/") || !mediaPath.matches(url.removePrefix(active.base)) ||
+            request.url.fragment != active.profile
+        ) throw IOException("Media outside the active profile")
+        return chain.proceed(active.authorize(request)).also { it.acceptRenewal(slot) }
     }
+}
+
+private fun Response.acceptRenewal(slot: SessionSlot) {
+    val sent = request.tag(Session::class.java) ?: return
+    if (isSuccessful) slot.refresh(sent, header(HEADER))
 }
 
 private fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
 private fun JsonObject.optional(name: String) = get(name)?.jsonPrimitive?.contentOrNull
 private class Status(val code: Int) : IOException()
 
-class MeowMusic(client: OkHttpClient, private val session: () -> Session?) : MusicSource {
-    override val id = "meowmusic"
+class MeowMusic(client: OkHttpClient, private val slot: SessionSlot) : MusicSource {
+    override val id = slot.current?.source ?: "meowmusic.guest"
     override val name = "MeowMusic"
     override val capabilities = setOf(Capability.SEARCH, Capability.ALBUMS, Capability.ARTISTS, Capability.STREAM)
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
@@ -79,6 +118,7 @@ class MeowMusic(client: OkHttpClient, private val session: () -> Session?) : Mus
 
     private fun request(request: Request, expected: Int = 200): String =
         http.newCall(request).execute().use {
+            it.acceptRenewal(slot)
             if (it.code != expected) throw Status(it.code)
             it.body?.string().orEmpty()
         }
@@ -100,7 +140,7 @@ class MeowMusic(client: OkHttpClient, private val session: () -> Session?) : Mus
     }
 
     private suspend fun <T> authenticated(block: Session.() -> T): Outcome<T> {
-        val active = session() ?: return Outcome.Err(SourceError.AuthRequired)
+        val active = slot.current ?: return Outcome.Err(SourceError.AuthRequired)
         return call { active.block() }
     }
 
@@ -118,7 +158,7 @@ class MeowMusic(client: OkHttpClient, private val session: () -> Session?) : Mus
         val key = canonical(item.text("id"))
         val title = item.text("title")
         val art = item.optional("coverUrl")?.takeIf { mediaPath.matches(it) && it.endsWith("/cover") }
-            ?.let { Artwork.single(base + it) } ?: Artwork.None
+            ?.let { Artwork.single("$base$it#$profile") } ?: Artwork.None
         val artists = listOfNotNull(item.optional("artist")?.let { ArtistRef(it) })
         return when (item.text("kind")) {
             "artist" -> Artist(key, title, art)
@@ -181,11 +221,11 @@ class MeowMusic(client: OkHttpClient, private val session: () -> Session?) : Mus
     }
 
     override suspend fun stream(id: MediaId, efficient: Boolean): Outcome<Stream> {
-        val active = session() ?: return Outcome.Err(SourceError.AuthRequired)
+        val active = slot.current ?: return Outcome.Err(SourceError.AuthRequired)
         return call { active.page("track", id).getValue("playable").jsonPrimitive.boolean }.let {
             when (it) {
                 is Outcome.Err -> it
-                is Outcome.Ok -> if (it.value) Outcome.Ok(Stream("${active.base}$API/tracks/${id.key}/stream", cacheKey = "track:${id.value}"))
+                is Outcome.Ok -> if (it.value) Outcome.Ok(Stream("${active.base}$API/tracks/${id.key}/stream#${active.profile}", cacheKey = "track:${id.value}"))
                     else Outcome.Err(SourceError.NotPlayable("No accessible file on MeowMusic"))
             }
         }

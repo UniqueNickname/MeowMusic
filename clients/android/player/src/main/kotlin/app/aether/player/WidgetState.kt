@@ -81,7 +81,10 @@ data class WidgetState(
             )
         }
 
-        private fun prefs(context: Context) = context.getSharedPreferences("aether_widget", Context.MODE_PRIVATE)
+        private fun prefs(context: Context): android.content.SharedPreferences {
+            val profile = (context.applicationContext as PlaybackEnvironment).profileKey
+            return context.getSharedPreferences("widget-$profile", Context.MODE_PRIVATE)
+        }
 
         private const val ID = "id"
         private const val TITLE = "title"

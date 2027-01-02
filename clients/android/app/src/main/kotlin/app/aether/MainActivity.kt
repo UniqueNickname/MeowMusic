@@ -29,7 +29,6 @@ class MainActivity : ComponentActivity() {
         if (coldStart) BootFilm.prepare(this)
         super.onCreate(savedInstanceState)
         val container = (application as AetherApp).container
-        container.playback.connect()
         if (coldStart && container.settings.onboarded.value) container.askHomeAhead()
         val systemReducesMotion = SystemSettings.Global.getFloat(contentResolver, SystemSettings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
         // Debug builds only: `--es aether.preview welcome` shows the welcome again without touching
@@ -43,11 +42,20 @@ class MainActivity : ComponentActivity() {
         // makes the activity again, or it's come back to through Recents: the intent it first opened with comes too.
         val asked = intent?.takeIf { savedInstanceState == null && it.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 }
         if (asked?.getBooleanExtra(EXTRA_NOW_PLAYING, false) == true) NowPlayingAsked.value = true
-        setContent { AetherRoot(container, playBoot = coldStart, systemReducesMotion = systemReducesMotion, previewWelcome = previewWelcome) }
+        setContent {
+            val current = (application as AetherApp).container
+            androidx.compose.runtime.key(current) {
+                androidx.compose.runtime.LaunchedEffect(current) {
+                    current.playback.connect()
+                    current.settings.fullScreen.collect(::applyFullScreen)
+                }
+                AetherRoot(current, playBoot = coldStart && current === container,
+                    systemReducesMotion = systemReducesMotion, previewWelcome = previewWelcome)
+            }
+        }
         // Full screen (PODIUM's D-85): Android's bars hidden while the setting is on; a swipe from the
         // edge shows them for a moment. The pages keep the room the bars take, so nothing moves under
         // the camera or jumps when they come and go.
-        lifecycleScope.launch { container.settings.fullScreen.collect(::applyFullScreen) }
         // Every screen paints its own black from its first frame; the window's black beneath it was
         // one more full screen of paint on every frame. It stays for the splash, then goes.
         window.decorView.post { window.setBackgroundDrawable(null) }

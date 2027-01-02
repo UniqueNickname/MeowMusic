@@ -129,9 +129,7 @@ fun SettingsScreen() {
                     Spacer(Modifier.width(WordsToKey))
                     if (session != null) {
                         GlassPill("Sign out", small = true, onClick = {
-                            if (container.playback.state.value.pausable) container.playback.toggle()
-                            container.account.signOut()
-                            container.catalog.clear()
+                            scope.launch { container.changeAccount(null) }
                         })
                     } else {
                         GlassPill("Sign in", small = true, lit = true, onClick = { context.startActivity(SignInActivity.intent(context)) })

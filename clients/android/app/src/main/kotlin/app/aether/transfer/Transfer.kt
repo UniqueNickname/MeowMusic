@@ -1,6 +1,6 @@
 package app.aether.transfer
 
-import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import app.aether.Online
@@ -63,7 +63,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * without doubling them. Links are asked for as AETHER, never as a browser.
  */
 class Transfer(
-    private val app: Application,
+    private val app: Context,
     private val scope: CoroutineScope,
     private val library: Library,
     private val sources: SourceManager,
