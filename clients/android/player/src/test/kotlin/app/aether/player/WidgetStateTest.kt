@@ -41,9 +41,21 @@ class WidgetStateTest {
         override fun apply() {}
     }
 
-    private val kept = Kept()
-    private val context = object : ContextWrapper(null) {
-        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = kept
+    private val stores = mutableMapOf<String, Kept>()
+    private val context = object : ContextWrapper(null), WidgetProfile {
+        override var profileKey = "alpha"
+        override fun getApplicationContext(): Context = this
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+            stores.getOrPut(name) { Kept() }
+    }
+
+    @Test
+    fun widgetTracksArePrivateToEachProfile() {
+        WidgetState.save(context, song)
+        context.profileKey = "beta"
+        assertEquals(WidgetState.EMPTY, WidgetState.load(context))
+        context.profileKey = "alpha"
+        assertEquals(song, WidgetState.load(context))
     }
 
     @Before

@@ -72,8 +72,7 @@ import android.os.Build
 import android.os.Bundle
 
 /** What the service needs from the app: streams, a place for the queue, a record of plays. */
-interface PlaybackEnvironment {
-    val profileKey: String get() = "guest"
+interface PlaybackEnvironment : WidgetProfile {
 
     /**
      * The audio for [id]. Listening, with the whole [track] in hand, an exact copy from one of the

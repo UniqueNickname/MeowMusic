@@ -4,6 +4,10 @@ package app.aether.player
 
 import android.content.Context
 
+interface WidgetProfile {
+    val profileKey: String get() = "guest"
+}
+
 /**
  * Everything a home-screen widget needs to know about playback.
  *
@@ -82,7 +86,7 @@ data class WidgetState(
         }
 
         private fun prefs(context: Context): android.content.SharedPreferences {
-            val profile = (context.applicationContext as PlaybackEnvironment).profileKey
+            val profile = (context.applicationContext as WidgetProfile).profileKey
             return context.getSharedPreferences("widget-$profile", Context.MODE_PRIVATE)
         }
 
