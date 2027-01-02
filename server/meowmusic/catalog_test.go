@@ -71,3 +71,35 @@ func TestCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEnrichReplayAndConflict(t *testing.T) {
+	c := openTest(t, filepath.Join(t.TempDir(), "catalog.db"))
+	ctx := t.Context()
+	first := Name{Name: "First", Preferred: true}
+	second := Name{Name: "Second", Preferred: true}
+	id := create(t, c, Entry{Kind: "artist", Names: []Name{first, {Name: "Second"}}})
+	ref := Reference{Source: "local", Scope: "one", ID: "123"}
+	for range 2 {
+		if err := c.Enrich(ctx, id, []Name{second, second}, []Reference{ref, ref}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Enrich(ctx, id, []Name{{Name: "Second"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	other := Reference{Source: "local", Scope: "two", ID: "123"}
+	owner := create(t, c, Entry{Kind: "artist", Names: []Name{first}, References: []Reference{other}})
+	if err := c.Enrich(ctx, id, []Name{first, {Name: "Transient"}}, []Reference{other}); !errors.Is(err, errConflict) {
+		t.Fatal(err)
+	}
+	if got, err := c.Resolve(ctx, "artist", other); err != nil || got != owner {
+		t.Fatal(got, err)
+	}
+	if err := c.Enrich(ctx, id, []Name{first, second}, nil); !errors.Is(err, errInvalid) {
+		t.Fatal(err)
+	}
+	p, err := c.page(ctx, "artist", id)
+	if err != nil || p.Title != "Second" || len(p.Names) != 2 {
+		t.Fatal(p, err)
+	}
+}

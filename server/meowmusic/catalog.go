@@ -220,9 +220,11 @@ func (c *Catalog) Enrich(ctx context.Context, id string, names []Name, refs []Re
 }
 
 func addMetadata(ctx context.Context, tx *sql.Tx, id, kind string, names []Name, refs []Reference) error {
-	exec := func(q string, args ...any) error { _, err := tx.ExecContext(ctx, q, args...); return constraint(err) }
-	for _, n := range names {
-		if normalize(n.Name) == "" {
+	// A false or omitted flag must not erase a previous manual choice.
+	var preferred *Name
+	for _, value := range names {
+		n := &value
+		if normalize(n.Name) == "" || strings.ContainsRune(n.Name, 0) {
 			return errInvalid
 		}
 		if n.Category == "" {
@@ -231,13 +233,45 @@ func addMetadata(ctx context.Context, tx *sql.Tx, id, kind string, names []Name,
 		if n.Source == "" {
 			n.Source = "manual"
 		}
-		if err := exec("INSERT INTO name_variant VALUES(?,?,?,?,?,?,?,1,?)", id, n.Name, normalize(n.Name), n.Language, n.Script, n.Source, n.Category, n.Preferred); err != nil {
+		if n.Preferred {
+			if preferred != nil && *preferred != *n {
+				return errInvalid
+			}
+			preferred = n
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO name_variant VALUES(?,?,?,?,?,?,?,1,0)
+ ON CONFLICT(entity_id,name,language,script,source,category) DO UPDATE SET confirmed=1 WHERE confirmed=0`,
+			id, n.Name, normalize(n.Name), n.Language, n.Script, n.Source, n.Category)
+		if err != nil {
+			return constraint(err)
+		}
+	}
+	if n := preferred; n != nil {
+		// Clear the previous row first to respect the partial unique index.
+		const match = "(name,language,script,source,category)=(?,?,?,?,?)"
+		args := []any{id, n.Name, n.Language, n.Script, n.Source, n.Category}
+		if _, err := tx.ExecContext(ctx, "UPDATE name_variant SET preferred=0 WHERE entity_id=? AND preferred AND NOT "+match, args...); err != nil {
 			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE name_variant SET preferred=1 WHERE entity_id=? AND NOT preferred AND "+match, args...); err != nil {
+			return constraint(err)
 		}
 	}
 	for _, ref := range refs {
-		if err := exec("INSERT INTO external_reference VALUES(?,?,?,?,?)", ref.Source, ref.Scope, kind, ref.ID, id); err != nil {
+		if strings.TrimSpace(ref.Source) == "" || strings.TrimSpace(ref.ID) == "" {
+			return errInvalid
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO external_reference VALUES(?,?,?,?,?)
+ ON CONFLICT(source,scope,kind,external_id) DO NOTHING`, ref.Source, ref.Scope, kind, ref.ID, id)
+		if err != nil {
+			return constraint(err)
+		}
+		var owner string
+		if err = tx.QueryRowContext(ctx, "SELECT entity_id FROM external_reference WHERE source=? AND scope=? AND kind=? AND external_id=?", ref.Source, ref.Scope, kind, ref.ID).Scan(&owner); err != nil {
 			return err
+		}
+		if owner != id {
+			return errConflict
 		}
 	}
 	return nil
