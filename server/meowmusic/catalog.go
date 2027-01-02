@@ -19,7 +19,13 @@ import (
 //go:embed 001.sql
 var initial string
 
-type Catalog struct{ db *sql.DB }
+//go:embed search.sql
+var searchIndex string
+
+type Catalog struct {
+	db  *sql.DB
+	fts bool
+}
 
 func Open(ctx context.Context, filename string) (*Catalog, error) {
 	filename, err := filepath.Abs(filename)
@@ -35,15 +41,16 @@ func Open(ctx context.Context, filename string) (*Catalog, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
-	if err = migrate(ctx, db); err != nil {
+	c := &Catalog{db: db}
+	if err = c.migrate(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate catalog: %w", err)
 	}
-	return &Catalog{db}, nil
+	return c, nil
 }
 
-func migrate(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
+func (c *Catalog) migrate(ctx context.Context) error {
+	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -61,6 +68,20 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", i+1)); err != nil {
+			return err
+		}
+	}
+	// Native Navidrome builds include FTS5. Standalone Go tests can run
+	// without the build tag and use the exact same substring semantics.
+	var indexed bool
+	if err = tx.QueryRowContext(ctx, "SELECT sqlite_compileoption_used('ENABLE_FTS5'), EXISTS(SELECT 1 FROM sqlite_schema WHERE name='name_search')").Scan(&c.fts, &indexed); err != nil {
+		return err
+	}
+	if indexed && !c.fts {
+		return errors.New("catalog requires sqlite_fts5 build tag")
+	}
+	if c.fts && !indexed {
+		if _, err = tx.ExecContext(ctx, searchIndex); err != nil {
 			return err
 		}
 	}
@@ -123,6 +144,16 @@ func (c *Catalog) Resolve(ctx context.Context, kind string, ref Reference) (stri
 
 // Create publishes a confirmed entry atomically. Names never infer identity.
 func (c *Catalog) Create(ctx context.Context, e Entry) (string, error) {
+	switch e.Kind {
+	case "artist", "group", "track", "album":
+	default:
+		return "", errInvalid
+	}
+	for _, credit := range e.Credits {
+		if strings.TrimSpace(credit.Role) == "" {
+			return "", errInvalid
+		}
+	}
 	if len(e.Names) == 0 || e.Kind != "album" && (len(e.Tracks) > 0 || e.Group != "" || e.Date != "" || e.Type != "") ||
 		e.Kind != "album" && e.Kind != "track" && len(e.Credits) > 0 || e.Kind != "track" && e.Censorship != "" {
 		return "", errInvalid
@@ -144,24 +175,8 @@ func (c *Catalog) Create(ctx context.Context, e Entry) (string, error) {
 	if err = exec("INSERT INTO entity VALUES(?,?,?,?,?)", id, e.Kind, e.Date, e.Type, e.Censorship); err != nil {
 		return "", err
 	}
-	for _, n := range e.Names {
-		if normalize(n.Name) == "" {
-			return "", errInvalid
-		}
-		if n.Category == "" {
-			n.Category = "original"
-		}
-		if n.Source == "" {
-			n.Source = "manual"
-		}
-		if err = exec("INSERT INTO name_variant VALUES(?,?,?,?,?,?,?,1,?)", id, n.Name, normalize(n.Name), n.Language, n.Script, n.Source, n.Category, n.Preferred); err != nil {
-			return "", err
-		}
-	}
-	for _, ref := range e.References {
-		if err = exec("INSERT INTO external_reference VALUES(?,?,?,?,?)", ref.Source, ref.Scope, e.Kind, ref.ID, id); err != nil {
-			return "", err
-		}
+	if err = addMetadata(ctx, tx, id, e.Kind, e.Names, e.References); err != nil {
+		return "", err
 	}
 	for _, cr := range e.Credits {
 		if err = exec("INSERT INTO credit VALUES(?,(SELECT id FROM entity WHERE id=? AND kind='artist'),?)", id, cr.Artist, cr.Role); err != nil {
@@ -182,4 +197,48 @@ func (c *Catalog) Create(ctx context.Context, e Entry) (string, error) {
 		return "", err
 	}
 	return id, nil
+}
+
+// Enrich appends confirmed names and references without replacing earlier evidence.
+func (c *Catalog) Enrich(ctx context.Context, id string, names []Name, refs []Reference) error {
+	if len(names)+len(refs) == 0 {
+		return errInvalid
+	}
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var kind string
+	if err = tx.QueryRowContext(ctx, "SELECT kind FROM entity WHERE id=?", id).Scan(&kind); err != nil {
+		return err
+	}
+	if err = addMetadata(ctx, tx, id, kind, names, refs); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func addMetadata(ctx context.Context, tx *sql.Tx, id, kind string, names []Name, refs []Reference) error {
+	exec := func(q string, args ...any) error { _, err := tx.ExecContext(ctx, q, args...); return constraint(err) }
+	for _, n := range names {
+		if normalize(n.Name) == "" {
+			return errInvalid
+		}
+		if n.Category == "" {
+			n.Category = "original"
+		}
+		if n.Source == "" {
+			n.Source = "manual"
+		}
+		if err := exec("INSERT INTO name_variant VALUES(?,?,?,?,?,?,?,1,?)", id, n.Name, normalize(n.Name), n.Language, n.Script, n.Source, n.Category, n.Preferred); err != nil {
+			return err
+		}
+	}
+	for _, ref := range refs {
+		if err := exec("INSERT INTO external_reference VALUES(?,?,?,?,?)", ref.Source, ref.Scope, kind, ref.ID, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

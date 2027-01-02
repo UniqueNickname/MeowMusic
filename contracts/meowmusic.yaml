@@ -147,6 +147,34 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {description: Administrator required}
         '409': {description: Constraint violation or duplicate reference}
+  /meowmusic/v1/entries/{id}:
+    patch:
+      operationId: enrichEntry
+      summary: Append confirmed names or references as administrator
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                names:
+                  type: array
+                  items: {$ref: '#/components/schemas/Name'}
+                references:
+                  type: array
+                  items: {$ref: '#/components/schemas/Reference'}
+      responses:
+        '204': {description: Metadata saved}
+        '400': {description: Invalid metadata}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {description: Administrator required}
+        '404': {$ref: '#/components/responses/Absent'}
+        '409': {description: Duplicate metadata or preference}
   /meowmusic/v1/tracks/{id}/files:
     put:
       operationId: bindMedia
@@ -243,13 +271,7 @@ components:
           items: {$ref: '#/components/schemas/Name'}
         references:
           type: array
-          items:
-            type: object
-            required: [source, id]
-            properties:
-              source: {type: string}
-              scope: {type: string}
-              id: {type: string}
+          items: {$ref: '#/components/schemas/Reference'}
         credits:
           type: array
           description: Artists credited on an album or track
@@ -273,3 +295,10 @@ components:
         date: {type: string, description: Release date}
         type: {type: string, description: Release type}
         censorship: {type: string, enum: [unknown, clean, explicit], description: Recording only}
+    Reference:
+      type: object
+      required: [source, id]
+      properties:
+        source: {type: string}
+        scope: {type: string}
+        id: {type: string}

@@ -57,6 +57,10 @@ func TestMediaLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/tracks/" + created.ID
+	call("PATCH", "/entries/"+created.ID, `{"names":[{"name":"Manual","preferred":true},{"name":"A song","category":"international"}]}`, 204)
+	if found := call("GET", "/search?q=song", "", 200); strings.Count(found, created.ID) != 1 || !strings.Contains(found, "Manual") {
+		t.Fatal(found)
+	}
 	call("GET", "/albums/"+created.ID, "", 404)
 	call("GET", path+"/stream", "", 404)
 	call("PUT", path+"/files", `{"mediaId":"pending"}`, 404)

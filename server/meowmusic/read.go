@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 )
 
 type Item struct {
@@ -50,11 +52,19 @@ func (c *Catalog) items(ctx context.Context, q string, args ...any) ([]Item, err
 }
 
 func (c *Catalog) search(ctx context.Context, q string, limit, offset int) ([]Item, error) {
+	// Trigrams cannot represent shorter queries. Keep single CJK characters searchable.
+	source := "name_variant WHERE confirmed AND instr(normalized,?)>0"
+	term := q
+	if c.fts && utf8.RuneCountInString(q) >= 3 {
+		source = "name_search WHERE name_search MATCH ?"
+		term = `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
+	}
 	return c.items(ctx, `SELECT `+columns+`,'',0,0 FROM display d
- JOIN (SELECT entity_id,min(instr(normalized,?)) AS rank FROM name_variant
- WHERE confirmed AND instr(normalized,?)>0 GROUP BY entity_id) n ON n.entity_id=d.id
- ORDER BY rank,d.title,d.id LIMIT ? OFFSET ?`, q, q, limit, offset)
+ JOIN (SELECT entity_id,min(instr(normalized,?)) AS rank FROM `+source+`
+ GROUP BY entity_id) n ON n.entity_id=d.id
+ ORDER BY n.rank,d.title,d.id LIMIT ? OFFSET ?`, q, term, limit, offset)
 }
+
 func (c *Catalog) page(ctx context.Context, kind, id string) (Page, error) {
 	var p Page
 	var files, names string

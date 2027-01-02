@@ -53,6 +53,7 @@ func Mount(host Host, basePath string, a API) {
 	}
 	protect("GET /tracks/{id}/stream", a.stream)
 	protect("POST /entries", a.create)
+	protect("PATCH /entries/{id}", a.enrich)
 	protect("PUT /tracks/{id}/files", a.bind)
 	host.MountRouter("MeowMusic", prefix, http.StripPrefix(path.Join(basePath, prefix), mux))
 }
@@ -105,7 +106,7 @@ func (a API) search(w http.ResponseWriter, r *http.Request) {
 	if err == nil && params.Has("offset") {
 		offset, err = strconv.Atoi(params.Get("offset"))
 	}
-	if err != nil || q == "" || len([]rune(q)) > 256 || limit < 1 || limit > 100 || offset < 0 {
+	if err != nil || strings.ContainsRune(q, 0) || q == "" || len([]rune(q)) > 256 || limit < 1 || limit > 100 || offset < 0 {
 		failure(w, errInvalid)
 		return
 	}
@@ -180,6 +181,21 @@ func (a API) bind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = a.Catalog.bind(r.Context(), r.PathValue("id"), b.MediaID, b.Replace, f); err != nil {
+		failure(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (a API) enrich(w http.ResponseWriter, r *http.Request) {
+	var data struct {
+		Names      []Name      `json:"names"`
+		References []Reference `json:"references"`
+	}
+	if !a.input(w, r, &data) {
+		return
+	}
+	if err := a.Catalog.Enrich(r.Context(), r.PathValue("id"), data.Names, data.References); err != nil {
 		failure(w, err)
 		return
 	}
