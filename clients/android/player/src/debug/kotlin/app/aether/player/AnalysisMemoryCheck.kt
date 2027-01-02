@@ -20,7 +20,7 @@ import kotlin.math.max
  */
 object AnalysisMemoryCheck {
     suspend fun measure(context: Context, id: MediaId): List<String> = withContext(Dispatchers.IO) {
-        val env = context.applicationContext as PlaybackEnvironment
+        val env = (context.applicationContext as PlaybackHost).playbackEnvironment
         val uri = env.keptFile(id) ?: return@withContext listOf("FAIL the playing song isn't kept: keep it first")
         val resolver = context.contentResolver
         fun open() = LocalAudioSource.open(resolver, uri)

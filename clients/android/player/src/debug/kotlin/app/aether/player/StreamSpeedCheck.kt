@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 @UnstableApi
 object StreamSpeedCheck {
     suspend fun measure(context: Context, id: MediaId, bytes: Long = 3L * 1024 * 1024): List<String> = withContext(Dispatchers.IO) {
-        val env = context.applicationContext as PlaybackEnvironment
+        val env = (context.applicationContext as PlaybackHost).playbackEnvironment
         val stream = when (val r = env.stream(id, StreamPurpose.KEEP)) {
             is Outcome.Ok -> r.value
             is Outcome.Err -> return@withContext listOf("FAIL couldn't resolve the stream: ${r.error}")

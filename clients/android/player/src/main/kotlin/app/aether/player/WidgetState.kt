@@ -43,7 +43,7 @@ data class WidgetState(
 
         /** Whether this process's service has said anything: see [load]. */
         @Volatile
-        internal var said = false
+        internal var saidFor: String? = null
 
         /**
          * Whether the widgets are to be told [now], having last been told [last]. A player with nothing in it says
@@ -53,9 +53,10 @@ data class WidgetState(
         fun worthTelling(last: WidgetState?, now: WidgetState, restored: Boolean): Boolean =
             now != last && (now.hasTrack || restored)
 
-        fun save(context: Context, state: WidgetState) {
-            said = true
-            prefs(context).edit()
+        fun save(context: Context, state: WidgetState, profile: WidgetProfile = context.applicationContext as WidgetProfile) {
+            val key = profile.profileKey
+            saidFor = key
+            prefs(context, key).edit()
                 .putString(ID, state.id)
                 .putString(TITLE, state.title)
                 .putString(ARTIST, state.artist)
@@ -72,23 +73,22 @@ data class WidgetState(
          * shown pause over silence until the app was next opened.
          */
         fun load(context: Context): WidgetState {
-            val prefs = prefs(context)
+            val key = (context.applicationContext as WidgetProfile).profileKey
+            val prefs = prefs(context, key)
             val id = prefs.getString(ID, null) ?: return EMPTY
             return WidgetState(
                 id = id,
                 title = prefs.getString(TITLE, "").orEmpty(),
                 artist = prefs.getString(ARTIST, "").orEmpty(),
                 artwork = prefs.getString(ARTWORK, null),
-                playing = said && prefs.getBoolean(PLAYING, false),
+                playing = saidFor == key && prefs.getBoolean(PLAYING, false),
                 hasNext = prefs.getBoolean(HAS_NEXT, false),
                 nextArtwork = prefs.getString(NEXT_ARTWORK, null),
             )
         }
 
-        private fun prefs(context: Context): android.content.SharedPreferences {
-            val profile = (context.applicationContext as WidgetProfile).profileKey
-            return context.getSharedPreferences("widget-$profile", Context.MODE_PRIVATE)
-        }
+        private fun prefs(context: Context, key: String) =
+            context.getSharedPreferences("widget-$key", Context.MODE_PRIVATE)
 
         private const val ID = "id"
         private const val TITLE = "title"

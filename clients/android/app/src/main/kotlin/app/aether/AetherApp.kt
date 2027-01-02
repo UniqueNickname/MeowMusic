@@ -28,6 +28,7 @@ import app.aether.core.data.EqualiserStore
 import app.aether.core.model.EqProfile
 import app.aether.core.data.PlaylistSnapshots
 import app.aether.player.PlaybackEnvironment
+import app.aether.player.PlaybackHost
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -94,6 +95,7 @@ class Container(private val app: AetherApp, val online: Online) {
     val database = AetherDatabase.open(profile)
     val library = Library(database)
     val queueStore = DatabaseQueueStore(database)
+    val environment: PlaybackEnvironment = ProfilePlayback(app, this)
 
     // Kept songs written out to the Music folder are AETHER's own: listed under Kept, not twice.
     val local = LocalSource(profile) { uri -> downloads.files.isKept(uri) }
@@ -173,9 +175,10 @@ class Container(private val app: AetherApp, val online: Online) {
     )
 }
 
-class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Factory {
+class AetherApp : Application(), PlaybackHost, SingletonImageLoader.Factory {
     private val active = mutableStateOf<Container?>(null)
     val container: Container get() = checkNotNull(active.value)
+    override val playbackEnvironment: PlaybackEnvironment get() = container.environment
     private val online by lazy { Online(this) }
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val switching = Mutex()
@@ -191,7 +194,7 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
                 PlaybackService.endSession()
                 WidgetState.save(this@AetherApp, WidgetState.EMPTY)
                 installProfile()
-                widgetsChanged()
+                playbackEnvironment.widgetsChanged()
                 applicationScope.launch(Dispatchers.IO) { AetherDatabase.closeProfile(previous.database) }
             }
         }
@@ -252,6 +255,21 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
         }
     }
 
+    // --- Artwork ---
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
+        .components {
+            add(OkHttpNetworkFetcherFactory(callFactory = { okhttp3.Call.Factory { request -> container.http.newCall(request) } }))
+            add(AudioArtFetcher.Factory(context))
+        }
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.33).build() }
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
+        .crossfade(320)
+        .build()
+}
+
+/** All callbacks, including delayed ones, keep the same login lifetime. */
+private class ProfilePlayback(private val application: AetherApp, private val container: Container) : PlaybackEnvironment {
     // --- The engine's needs ---
 
     override suspend fun stream(id: MediaId, purpose: StreamPurpose, track: Track?): Outcome<Stream> =
@@ -280,25 +298,13 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
     override fun adoptCopy(id: MediaId): Boolean = container.sources.adopt(id)
     override fun dropLateCopy(id: MediaId) = container.sources.dropLate(id)
 
-    override fun widgetsChanged() = app.aether.widget.MediaWidget.refresh(this)
+    override fun widgetsChanged() = app.aether.widget.MediaWidget.refresh(application)
 
     override fun sessionActivity(): PendingIntent? = PendingIntent.getActivity(
-        this,
+        application,
         0,
         // On Now Playing, as a tap on the widget opens it.
-        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_NOW_PLAYING, true),
+        Intent(application, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_NOW_PLAYING, true),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
-
-    // --- Artwork ---
-
-    override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
-        .components {
-            add(OkHttpNetworkFetcherFactory(callFactory = { okhttp3.Call.Factory { request -> container.http.newCall(request) } }))
-            add(AudioArtFetcher.Factory(context))
-        }
-        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.33).build() }
-        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
-        .crossfade(320)
-        .build()
 }

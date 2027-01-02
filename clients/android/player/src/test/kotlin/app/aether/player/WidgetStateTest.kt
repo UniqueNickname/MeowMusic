@@ -58,10 +58,20 @@ class WidgetStateTest {
         assertEquals(song, WidgetState.load(context))
     }
 
+    @Test
+    fun delayedWidgetWriteUsesTheServiceProfile() {
+        val original = object : WidgetProfile { override val profileKey = context.profileKey }
+        context.profileKey = "beta"
+        WidgetState.save(context, song.copy(title = "Other"), original)
+        assertEquals(WidgetState.EMPTY, WidgetState.load(context))
+        context.profileKey = "alpha"
+        assertEquals("Other", WidgetState.load(context).title)
+    }
+
     @Before
     @After
     fun aNewProcess() {
-        WidgetState.said = false
+        WidgetState.saidFor = null
     }
 
     @Test
@@ -80,7 +90,7 @@ class WidgetStateTest {
         WidgetState.save(context, song)
         assertTrue(WidgetState.load(context).playing)
         // Updated, restarted or crashed mid-song: nothing said it had stopped.
-        WidgetState.said = false
+        WidgetState.saidFor = null
         val after = WidgetState.load(context)
         assertFalse(after.playing)
         assertEquals("a", after.id)

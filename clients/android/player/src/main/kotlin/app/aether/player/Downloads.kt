@@ -97,7 +97,12 @@ internal object AudioStore {
      * client is asked for only when a request is made, so this can be built while the app still is.
      */
     fun upstream(context: Context, purpose: StreamPurpose): DataSource.Factory {
-        val env = context.applicationContext as PlaybackEnvironment
+        // The download manager outlives logins. Bind each data source when it is created.
+        val host = context.applicationContext as PlaybackHost
+        return DataSource.Factory { upstream(context, purpose, host.playbackEnvironment).createDataSource() }
+    }
+
+    private fun upstream(context: Context, purpose: StreamPurpose, env: PlaybackEnvironment): DataSource.Factory {
         // In bounded ranges (BitChord's [ChunkedDataSource]): asked for whole, googlevideo sends a song at
         // about playback speed, so keeping one took minutes.
         return ResolvingDataSource.Factory(ChunkedDataSource.Factory(DefaultDataSource.Factory(context.applicationContext, http(env))), Resolver(env, purpose))
@@ -108,8 +113,7 @@ internal object AudioStore {
      * where its analysis already fetched that very stream (the next song, studied while this one
      * played), so it isn't downloaded a second time. Nothing is written there by listening.
      */
-    fun listening(context: Context): DataSource.Factory {
-        val env = context.applicationContext as PlaybackEnvironment
+    fun listening(context: Context, env: PlaybackEnvironment): DataSource.Factory {
         // In bounded ranges, so the song being heard buffers ahead at the line's speed, not the song's.
         val network = ChunkedDataSource.Factory(DefaultDataSource.Factory(context.applicationContext, http(env)))
         val fetchedAhead = CacheDataSource.Factory()

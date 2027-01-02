@@ -58,7 +58,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.future
@@ -164,6 +163,7 @@ class PlaybackService : MediaLibraryService() {
 
         /** Called on the main thread after the account's controller disconnects. */
         suspend fun endSession() {
+            SleepTimer.cancel()
             val service = running ?: return
             service.player.pause()
             service.session?.release()
@@ -174,7 +174,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private val scope = MainScope()
-    private lateinit var env: PlaybackEnvironment
+    private lateinit var profile: PlaybackSession
+    private val env get() = profile.environment
 
     /** A TV as the speaker (BitChord's and LastWave's casting): the queue stays this phone's, the clock is the TV's. */
     private lateinit var cast: CastPlayback
@@ -237,7 +238,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         running = this
-        env = application as PlaybackEnvironment
+        profile = PlaybackSession(application as PlaybackHost, scope)
         output = OutputRoute(this).also { it.start() }
         // Lossless songs to a USB DAC untouched, while the listener has asked for it (BitChord's).
         BitPerfectOutput.enabled = { env.bitPerfect.value }
@@ -246,7 +247,7 @@ class PlaybackService : MediaLibraryService() {
         audio = CacheDataSource.Factory()
             .setCache(AudioStore.cache(this))
             .setCacheKeyFactory(AudioStore::keyOf)
-            .setUpstreamDataSourceFactory(AudioStore.listening(this))
+            .setUpstreamDataSourceFactory(AudioStore.listening(this, env))
             .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         chosen = ChosenSources(this, env, DefaultMediaSourceFactory(audio))
@@ -414,7 +415,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         output.stop()
         saveNow()
-        widgetShown?.let { if (it.playing) { WidgetState.save(this, it.copy(playing = false)); env.widgetsChanged() } }
+        widgetShown?.let { if (it.playing) { WidgetState.save(this, it.copy(playing = false), env); env.widgetsChanged() } }
         CastController.detach(cast)
         cast.release()
         automix.release()
@@ -427,7 +428,10 @@ class PlaybackService : MediaLibraryService() {
         spare = null
         scope.cancel()
         super.onDestroy()
-        if (running === this) running = null
+        if (running === this) {
+            running = null
+            BitPerfectOutput.enabled = { false }
+        }
         destroyed.complete(Unit)
     }
 
@@ -738,7 +742,7 @@ class PlaybackService : MediaLibraryService() {
 
     private suspend fun restore() {
         if (player.mediaItemCount > 0) return
-        val saved = withContext(Dispatchers.IO) { runCatching { env.queueStore.load() }.getOrNull() } ?: return
+        val saved = profile.load() ?: return
         if (player.mediaItemCount > 0) return
         // A queue saved while a kept song played from its file could lose that song's details (1.x and
         // 2.0): mended from what's known of it.
@@ -788,8 +792,7 @@ class PlaybackService : MediaLibraryService() {
         saveJob = scope.launch {
             delay(600)
             readQueue()
-            val q = snapshot()
-            withContext(Dispatchers.IO + NonCancellable) { runCatching { env.queueStore.save(q) } }
+            profile.save(snapshot(), restored)
         }
     }
 
@@ -817,13 +820,14 @@ class PlaybackService : MediaLibraryService() {
         )
         if (!WidgetState.worthTelling(widgetShown, state, restored)) return
         widgetShown = state
-        WidgetState.save(this, state)
+        WidgetState.save(this, state, env)
         env.widgetsChanged()
     }
 
     private fun saveNow() {
-        val q = snapshot()
-        runBlocking(Dispatchers.IO) { runCatching { env.queueStore.save(q) } }
+        saveJob?.cancel()
+        profile.save(snapshot(), restored)
+        runBlocking { profile.flush() }
     }
 
     /** Every few seconds while playing: the position for a restart, and whether this song now counts as played. */
@@ -843,7 +847,7 @@ class PlaybackService : MediaLibraryService() {
             val duration = heard.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: Long.MAX_VALUE
             if (counted != key && heard.currentPosition >= minOf(30_000L, duration / 2)) {
                 counted = key
-                item.toTrack()?.let { t -> scope.launch(Dispatchers.IO) { runCatching { env.recorder.played(t) } } }
+                item.toTrack()?.let(profile::played)
             }
             if (++ticks % 5 == 0) saveSoon()
         }
@@ -928,7 +932,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlaybackResumption(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
             scope.future {
-                val saved = withContext(Dispatchers.IO) { runCatching { env.queueStore.load() }.getOrNull() }
+                val saved = profile.load()
                     ?: throw UnsupportedOperationException("Nothing to resume")
                 MediaSession.MediaItemsWithStartPosition(saved.tracks.map { it.toMediaItem() }, saved.index, saved.positionMs)
             }
