@@ -9,14 +9,18 @@ import (
 )
 
 type Item struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Title    string `json:"title"`
-	Playable bool   `json:"playable"`
-	Role     string `json:"role,omitempty"`
-	Disc     int    `json:"disc,omitempty"`
-	Position int    `json:"position,omitempty"`
-	media    []string
+	DurationMs int64  `json:"durationMs,omitempty"`
+	Artist     string `json:"artist,omitempty"`
+	Album      string `json:"album,omitempty"`
+	CoverURL   string `json:"coverUrl,omitempty"`
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`
+	Title      string `json:"title"`
+	Playable   bool   `json:"playable"`
+	Role       string `json:"role,omitempty"`
+	Disc       int    `json:"disc,omitempty"`
+	Position   int    `json:"position,omitempty"`
+	media      []string
 }
 type Page struct {
 	Item
@@ -27,8 +31,15 @@ type Page struct {
 	Related    []Item `json:"related"`
 }
 
-const columns = `d.id,d.kind,d.title,
- (SELECT json_group_array(media_file_id ORDER BY media_file_id) FROM media_asset WHERE recording_id=d.id)`
+const columns = `d.id,d.kind,d.title,d.duration_ms,
+ COALESCE((SELECT group_concat(a.title, ', ' ORDER BY c.rowid)
+           FROM credit c JOIN display a ON a.id=c.artist WHERE c.work=d.id),''),
+ COALESCE((SELECT a.title FROM release_track rt JOIN display a ON a.id=rt.album
+           WHERE rt.track=d.id ORDER BY rt.album LIMIT 1),''),
+ CASE WHEN d.kind='album' THEN
+   (SELECT json_group_array(DISTINCT m.media_file_id ORDER BY rt.disc,rt.position,m.media_file_id)
+    FROM release_track rt JOIN media_asset m ON m.recording_id=rt.track WHERE rt.album=d.id)
+ ELSE (SELECT json_group_array(media_file_id ORDER BY media_file_id) FROM media_asset WHERE recording_id=d.id) END`
 
 func (c *Catalog) items(ctx context.Context, q string, args ...any) ([]Item, error) {
 	rows, err := c.db.QueryContext(ctx, q, args...)
@@ -40,7 +51,7 @@ func (c *Catalog) items(ctx context.Context, q string, args ...any) ([]Item, err
 	for rows.Next() {
 		var i Item
 		var files string
-		if err = rows.Scan(&i.ID, &i.Kind, &i.Title, &files, &i.Role, &i.Disc, &i.Position); err != nil {
+		if err = rows.Scan(&i.ID, &i.Kind, &i.Title, &i.DurationMs, &i.Artist, &i.Album, &files, &i.Role, &i.Disc, &i.Position); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal([]byte(files), &i.media); err != nil {
@@ -72,7 +83,7 @@ func (c *Catalog) page(ctx context.Context, kind, id string) (Page, error) {
  (SELECT json_group_array(json_object('name',name,'language',language,'script',script,
  'source',source,'category',category,'preferred',json(CASE preferred WHEN 1 THEN 'true' ELSE 'false' END)))
  FROM name_variant WHERE entity_id=d.id AND confirmed)
- FROM display d WHERE id=? AND kind=?`, id, kind).Scan(&p.ID, &p.Kind, &p.Title, &files, &p.Date, &p.Type, &p.Censorship, &names)
+ FROM display d WHERE id=? AND kind=?`, id, kind).Scan(&p.ID, &p.Kind, &p.Title, &p.DurationMs, &p.Artist, &p.Album, &files, &p.Date, &p.Type, &p.Censorship, &names)
 	if err != nil {
 		return p, err
 	}
@@ -88,6 +99,13 @@ func (c *Catalog) page(ctx context.Context, kind, id string) (Page, error) {
 	p.Related, err = c.items(ctx, `SELECT `+columns+`,r.role,r.disc,r.position
  FROM relation r JOIN display d ON d.id=r.dst WHERE r.src=?
  ORDER BY r.disc,r.position,d.title,d.id,r.role`, id)
+	if kind == "album" {
+		for i := range p.Related {
+			if p.Related[i].Kind == "track" {
+				p.Related[i].Album = p.Title
+			}
+		}
+	}
 	return p, err
 }
 
@@ -135,8 +153,11 @@ func (c *Catalog) bind(ctx context.Context, id, media, replace string, f File) e
 }
 
 type File struct {
-	Format  string
-	Size    int64
-	Bitrate int
-	Serve   http.Handler
+	DurationMs    int64
+	Artist, Album string
+	Cover         http.Handler
+	Format        string
+	Size          int64
+	Bitrate       int
+	Serve         http.Handler
 }

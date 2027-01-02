@@ -22,6 +22,9 @@ var initial string
 //go:embed search.sql
 var searchIndex string
 
+//go:embed 002.sql
+var durationMigration string
+
 type Catalog struct {
 	db  *sql.DB
 	fts bool
@@ -59,7 +62,7 @@ func (c *Catalog) migrate(ctx context.Context) error {
 	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	migrations := []string{initial}
+	migrations := []string{initial, durationMigration}
 	if version < 0 || version > len(migrations) {
 		return fmt.Errorf("unsupported catalog version %d", version)
 	}
@@ -115,6 +118,7 @@ type Slot struct {
 	Position int    `json:"position"`
 }
 type Entry struct {
+	DurationMs int64       `json:"durationMs,omitempty"`
 	Kind       string      `json:"kind"`
 	Names      []Name      `json:"names"`
 	References []Reference `json:"references"`
@@ -154,6 +158,9 @@ func (c *Catalog) Create(ctx context.Context, e Entry) (string, error) {
 			return "", errInvalid
 		}
 	}
+	if e.DurationMs < 0 || (e.DurationMs != 0 && e.Kind != "track") {
+		return "", errInvalid
+	}
 	if len(e.Names) == 0 || e.Kind != "album" && (len(e.Tracks) > 0 || e.Group != "" || e.Date != "" || e.Type != "") ||
 		e.Kind != "album" && e.Kind != "track" && len(e.Credits) > 0 || e.Kind != "track" && e.Censorship != "" {
 		return "", errInvalid
@@ -172,7 +179,7 @@ func (c *Catalog) Create(ctx context.Context, e Entry) (string, error) {
 	}
 	defer tx.Rollback()
 	exec := func(q string, args ...any) error { _, err := tx.ExecContext(ctx, q, args...); return constraint(err) }
-	if err = exec("INSERT INTO entity VALUES(?,?,?,?,?)", id, e.Kind, e.Date, e.Type, e.Censorship); err != nil {
+	if err = exec("INSERT INTO entity(id,kind,release_date,release_type,censorship,duration_ms) VALUES(?,?,?,?,?,?)", id, e.Kind, e.Date, e.Type, e.Censorship, e.DurationMs); err != nil {
 		return "", err
 	}
 	if err = addMetadata(ctx, tx, id, e.Kind, e.Names, e.References); err != nil {

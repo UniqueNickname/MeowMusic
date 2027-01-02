@@ -3,20 +3,23 @@ package cmd
 
 import (
 	"context"
-	"database/sql"
-	"errors"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 
 	mm "github.com/UniqueNickname/MeowMusic/server/meowmusic"
 	"github.com/navidrome/navidrome/conf"
+	"github.com/navidrome/navidrome/core/artwork"
 	"github.com/navidrome/navidrome/core/ffmpeg"
 	"github.com/navidrome/navidrome/core/stream"
+	"github.com/navidrome/navidrome/db/sqlb"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/request"
 	"github.com/navidrome/navidrome/server"
+	"github.com/navidrome/navidrome/server/imghttp"
 )
 
 func mountCatalog(ctx context.Context, host mm.Host) (*mm.Catalog, error) {
@@ -26,37 +29,64 @@ func mountCatalog(ctx context.Context, host mm.Host) (*mm.Catalog, error) {
 		return nil, err
 	}
 	ds := CreateDataStore()
+	images := artwork.NewArtwork(ds, artwork.GetImageCache(), artwork.GetImageStore(), ffmpeg.New())
 	streamer := stream.NewMediaStreamer(ds, ffmpeg.New(), stream.GetTranscodingCache())
 	mm.Mount(host, cfg.BasePath, mm.API{
 		Catalog:      catalog,
 		Authenticate: func(next http.Handler) http.Handler { return server.Authenticator(ds)(server.JWTRefresher(next)) },
 		Admin:        func(ctx context.Context) bool { u, ok := request.UserFrom(ctx); return ok && u.IsAdmin },
-		Lookup: func(ctx context.Context, id string) (mm.File, error) {
-			mf, err := ds.MediaFile().Get(ctx, id)
-			if errors.Is(err, model.ErrNotFound) {
-				return mm.File{}, sql.ErrNoRows
-			}
-			if err != nil {
-				return mm.File{}, err
-			}
-			if mf.Missing {
-				return mm.File{}, sql.ErrNoRows
-			}
-			info, err := os.Stat(mf.AbsolutePath())
-			if err != nil || !info.Mode().IsRegular() || info.Size() != mf.Size {
-				return mm.File{}, sql.ErrNoRows
-			}
-			return mm.File{Format: mf.Suffix, Size: mf.Size, Bitrate: mf.BitRate, Serve: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				s, err := streamer.NewStream(r.Context(), mf, stream.Request{Format: "raw"})
+		Lookup: func(ctx context.Context, ids []string) (map[string]mm.File, error) {
+			files := make(map[string]mm.File, len(ids))
+			// Keep IN lists bounded and let the repository apply library permissions.
+			for batch := range slices.Chunk(ids, 500) {
+				rows, err := ds.MediaFile().GetAll(ctx, model.QueryOptions{Filters: sqlb.Eq{"media_file.id": batch}})
 				if err != nil {
-					http.NotFound(w, r)
-					return
+					return nil, err
 				}
-				defer s.Close()
-				if _, err = s.Serve(r.Context(), w, r); err != nil {
-					log.Warn(r, "MeowMusic stream interrupted", err)
+				for i := range rows {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					mf := &rows[i]
+					if mf.Missing {
+						continue
+					}
+					info, err := os.Stat(mf.AbsolutePath())
+					if err != nil || !info.Mode().IsRegular() || info.Size() != mf.Size {
+						continue
+					}
+					f := mm.File{Format: mf.Suffix, Size: mf.Size, Bitrate: mf.BitRate, Artist: mf.Artist, Album: mf.Album}
+					if mf.Duration > 0 {
+						f.DurationMs = int64(math.Round(float64(mf.Duration) * 1000))
+					}
+					f.Serve = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						s, err := streamer.NewStream(r.Context(), mf, stream.Request{Format: "raw"})
+						if err != nil {
+							http.NotFound(w, r)
+							return
+						}
+						defer s.Close()
+						if _, err = s.Serve(r.Context(), w, r); err != nil {
+							log.Warn(r, "MeowMusic stream interrupted", err)
+						}
+					})
+					if mf.ImageHash != "" || mf.AlbumImage.ImageHash != "" || (mf.HasCoverArt && cfg.EnableMediaFileCoverArt) {
+						f.Cover = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							img, err := images.Get(r.Context(), mf.CoverArtID(), 0, false)
+							if err != nil {
+								http.NotFound(w, r)
+								return
+							}
+							defer img.Close()
+							if err := imghttp.WriteImage(w, r, img); err != nil {
+								log.Warn(r, "MeowMusic artwork interrupted", err)
+							}
+						})
+					}
+					files[mf.ID] = f
 				}
-			})}, nil
+			}
+			return files, nil
 		},
 	})
 	return catalog, nil

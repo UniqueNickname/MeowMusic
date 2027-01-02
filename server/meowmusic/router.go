@@ -24,7 +24,7 @@ type API struct {
 	Catalog      *Catalog
 	Authenticate func(http.Handler) http.Handler
 	Admin        func(context.Context) bool
-	Lookup       func(context.Context, string) (File, error)
+	Lookup       func(context.Context, []string) (map[string]File, error)
 }
 
 func Mount(host Host, basePath string, a API) {
@@ -44,14 +44,13 @@ func Mount(host Host, basePath string, a API) {
 				failure(w, err)
 				return
 			}
-			a.available(r.Context(), &p.Item)
-			for i := range p.Related {
-				a.available(r.Context(), &p.Related[i])
-			}
+			a.populate(r.Context(), &p.Item, p.Related)
 			respond(w, 200, p)
 		})
 	}
-	protect("GET /tracks/{id}/stream", a.stream)
+	protect("GET /tracks/{id}/stream", a.media("track", false))
+	protect("GET /tracks/{id}/cover", a.media("track", true))
+	protect("GET /albums/{id}/cover", a.media("album", true))
 	protect("POST /entries", a.create)
 	protect("PATCH /entries/{id}", a.enrich)
 	protect("PUT /tracks/{id}/files", a.bind)
@@ -79,22 +78,68 @@ func failure(w http.ResponseWriter, err error) {
 	}
 	http.Error(w, http.StatusText(status), status)
 }
-func (a API) available(ctx context.Context, i *Item) http.Handler {
-	for _, id := range i.media {
-		if ctx.Err() != nil {
-			break
-		}
-		f, err := a.Lookup(ctx, id)
-		if err != nil {
-			continue
-		}
-		if f.Serve != nil {
-			i.Playable = true
-			return f.Serve
+
+// populate resolves all recordings on a page in the same user-scoped lookup.
+// An unavailable index should not hide canonical metadata.
+func (a API) populate(ctx context.Context, root *Item, items []Item) {
+	seen := map[string]bool{}
+	var ids []string
+	collect := func(i *Item) {
+		for _, id := range i.media {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
 		}
 	}
-	return nil
+	if root != nil {
+		collect(root)
+	}
+	for i := range items {
+		collect(&items[i])
+	}
+	if len(ids) == 0 {
+		return
+	}
+	files, err := a.Lookup(ctx, ids)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("catalog media lookup failed", "error", err)
+		}
+		return
+	}
+	if root != nil {
+		root.apply(files)
+	}
+	for i := range items {
+		items[i].apply(files)
+	}
 }
+
+func (i *Item) apply(files map[string]File) (audio, cover http.Handler) {
+	for _, id := range i.media {
+		f := files[id]
+		if cover == nil && f.Cover != nil {
+			cover = f.Cover
+			i.CoverURL = prefix + "/" + i.Kind + "s/" + i.ID + "/cover"
+		}
+		if i.Kind == "track" && audio == nil && f.Serve != nil {
+			audio = f.Serve
+			i.Playable = true
+			if i.DurationMs == 0 {
+				i.DurationMs = f.DurationMs
+			}
+			if i.Artist == "" {
+				i.Artist = f.Artist
+			}
+			if i.Album == "" {
+				i.Album = f.Album
+			}
+		}
+	}
+	return
+}
+
 func (a API) search(w http.ResponseWriter, r *http.Request) {
 	params := r.URL.Query()
 	q := normalize(params.Get("q"))
@@ -115,25 +160,39 @@ func (a API) search(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
-	for i := range items {
-		a.available(r.Context(), &items[i])
-	}
+	a.populate(r.Context(), nil, items)
 	respond(w, 200, items)
 }
-func (a API) stream(w http.ResponseWriter, r *http.Request) {
-	p, err := a.Catalog.page(r.Context(), "track", r.PathValue("id"))
-	if err != nil {
-		failure(w, err)
-		return
+
+func (a API) media(kind string, cover bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rows, err := a.Catalog.items(r.Context(), "SELECT "+columns+",'',0,0 FROM display d WHERE id=? AND kind=?", r.PathValue("id"), kind)
+		if err != nil {
+			failure(w, err)
+			return
+		}
+		if len(rows) == 0 || len(rows[0].media) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		files, err := a.Lookup(r.Context(), rows[0].media)
+		if err != nil {
+			failure(w, err)
+			return
+		}
+		h, image := rows[0].apply(files)
+		if cover {
+			h = image
+		}
+		if h == nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		h.ServeHTTP(w, r)
 	}
-	h := a.available(r.Context(), &p.Item)
-	if h == nil {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	h.ServeHTTP(w, r)
 }
+
 func (a API) input(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if !a.Admin(r.Context()) {
 		http.Error(w, "Forbidden", 403)
@@ -171,7 +230,8 @@ func (a API) bind(w http.ResponseWriter, r *http.Request) {
 		failure(w, errInvalid)
 		return
 	}
-	f, err := a.Lookup(r.Context(), b.MediaID)
+	files, err := a.Lookup(r.Context(), []string{b.MediaID})
+	f := files[b.MediaID]
 	if err != nil {
 		failure(w, err)
 		return

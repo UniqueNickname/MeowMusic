@@ -2,6 +2,7 @@ package meowmusic
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -101,5 +102,34 @@ func TestEnrichReplayAndConflict(t *testing.T) {
 	p, err := c.page(ctx, "artist", id)
 	if err != nil || p.Title != "Second" || len(p.Names) != 2 {
 		t.Fatal(p, err)
+	}
+}
+
+func TestUpgradeCatalogV1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	if _, err = db.ExecContext(ctx, initial+`
+ INSERT INTO entity VALUES('old','track','','','unknown');
+ INSERT INTO name_variant VALUES('old','Existing','existing','','','manual','original',1,1);
+ PRAGMA user_version=1;`); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c := openTest(t, path)
+	got, err := c.search(ctx, "existing", 10, 0)
+	if err != nil || len(got) != 1 || got[0].ID != "old" || got[0].DurationMs != 0 || got[0].Title != "Existing" {
+		t.Fatal(got, err)
+	}
+	id := create(t, c, Entry{Kind: "track", DurationMs: 23456, Names: []Name{{Name: "New"}}})
+	page, err := c.page(ctx, "track", id)
+	if err != nil || page.DurationMs != 23456 {
+		t.Fatal(page, err)
 	}
 }

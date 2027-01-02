@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -12,10 +13,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import wave
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
 from run import command
+
+
+def cover_png():
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data +
+                struct.pack(">I", zlib.crc32(tag + data)))
+
+    header = struct.pack(">IIBBBBB", 128, 128, 8, 2, 0, 0, 0)
+    rows = (b"\x00" + b"\x23\x45\x67" * 128) * 128
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+            chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 @contextmanager
@@ -94,6 +107,18 @@ class LocalLibrary(unittest.TestCase):
                                                   kind="track", playable=False)])
         with self.catalog(path + "/files", "PUT", dict(mediaId=song)) as res:
             self.assertEqual(res.status, 204)
+        # Navidrome's artwork worker can finish after the media index.
+        for _ in range(100):
+            with self.catalog(path) as res:
+                page = json.load(res)
+            if page.get("coverUrl"):
+                break
+            time.sleep(0.1)
+        self.assertGreater(page["durationMs"], 0)
+        self.assertEqual(page.get("coverUrl"), "/meowmusic/v1" + path + "/cover")
+        with self.catalog(path + "/cover") as res:
+            self.assertTrue(res.headers["Content-Type"].startswith("image/"))
+            self.assertTrue(res.read())
         with self.catalog(path + "/stream", Range="bytes=40-95") as res:
             self.assertEqual(res.status, 206)
             self.assertEqual(res.read(), expected[40:96])
@@ -104,6 +129,8 @@ class LocalLibrary(unittest.TestCase):
             state = Path(tmp)
             music = state / "music"
             music.mkdir()
+            if os.environ.get("MEOWMUSIC_TEST_INTEGRATED") == "1":
+                (music / "cover.png").write_bytes(cover_png())
             track = music / "MeowProbe.wav"
             with wave.open(str(track), "wb") as wav:
                 wav.setparams((1, 2, 44100, 0, "NONE", ""))

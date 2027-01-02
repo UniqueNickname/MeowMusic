@@ -23,13 +23,17 @@ func TestMediaLifecycle(t *testing.T) {
 			}
 			h.ServeHTTP(w, r)
 		})
-	}, Admin: func(context.Context) bool { return admin }, Lookup: func(ctx context.Context, id string) (File, error) {
-		if !visible || id == "pending" {
-			return File{}, nil
+	}, Admin: func(context.Context) bool { return admin }, Lookup: func(ctx context.Context, ids []string) (map[string]File, error) {
+		files := map[string]File{}
+		for _, id := range ids {
+			if !visible || id == "pending" {
+				continue
+			}
+			files[id] = File{Serve: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.ServeContent(w, r, "file.wav", time.Time{}, strings.NewReader(id))
+			})}
 		}
-		return File{Serve: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.ServeContent(w, r, "file.wav", time.Time{}, strings.NewReader(id))
-		})}, nil
+		return files, nil
 	}})
 	call := func(method, path, body string, status int) string {
 		t.Helper()
@@ -57,6 +61,11 @@ func TestMediaLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/tracks/" + created.ID
+	for range 2 {
+		call("PATCH", "/entries/"+created.ID, `{"names":[{"name":"Song","preferred":true}],"references":[{"source":"test","id":"1"}]}`, 204)
+	}
+	other := create(t, c, Entry{Kind: "track", Names: []Name{{Name: "Other"}}})
+	call("PATCH", "/entries/"+other, `{"references":[{"source":"test","id":"1"}]}`, 409)
 	call("PATCH", "/entries/"+created.ID, `{"names":[{"name":"Manual","preferred":true},{"name":"A song","category":"international"}]}`, 204)
 	if found := call("GET", "/search?q=song", "", 200); strings.Count(found, created.ID) != 1 || !strings.Contains(found, "Manual") {
 		t.Fatal(found)

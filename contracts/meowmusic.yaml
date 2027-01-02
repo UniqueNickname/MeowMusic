@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: MeowMusic
-  version: 1.1.0
+  version: 1.2.0
   description: Use the server URL including any configured Navidrome base path.
 security:
   - Navidrome: []
@@ -98,6 +98,32 @@ paths:
         '200': {$ref: '#/components/responses/Page'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/Absent'}
+  /meowmusic/v1/tracks/{id}/cover:
+    get:
+      operationId: getTrackCover
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Original artwork for an accessible indexed file
+          content:
+            'image/*':
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Absent'}
+  /meowmusic/v1/albums/{id}/cover:
+    get:
+      operationId: getAlbumCover
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Original artwork for an accessible indexed file
+          content:
+            'image/*':
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Absent'}
   /meowmusic/v1/tracks/{id}/stream:
     get:
       operationId: streamTrack
@@ -150,7 +176,13 @@ paths:
   /meowmusic/v1/entries/{id}:
     patch:
       operationId: enrichEntry
-      summary: Append confirmed names or references as administrator
+      summary: Enrich confirmed names or references as administrator
+      description: |
+        Repeating the same patch returns 204. Names match on name, language,
+        script, source and category. Set preferred to true on one variant to
+        replace the current choice. False or omitted preserves the preference.
+        Multiple distinct preferred variants return 400. A reference owned by
+        another entity of this kind in the same source and scope rejects the whole patch.
       parameters:
         - {$ref: '#/components/parameters/Id'}
       requestBody:
@@ -174,7 +206,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {description: Administrator required}
         '404': {$ref: '#/components/responses/Absent'}
-        '409': {description: Duplicate metadata or preference}
+        '409': {description: External reference belongs to another entity}
   /meowmusic/v1/tracks/{id}/files:
     put:
       operationId: bindMedia
@@ -240,6 +272,21 @@ components:
         id: {type: string, format: uuid}
         kind: {$ref: '#/components/schemas/Kind'}
         title: {type: string}
+        durationMs:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Recording duration in milliseconds when known. Catalog values take precedence over file tags.
+        artist:
+          type: string
+          description: Credited display names for a track or album, falling back to the accessible track artist.
+        album:
+          type: string
+          description: Album title in the current album context, otherwise first canonical edition by ID or file album.
+        coverUrl:
+          type: string
+          description: Append to the configured server base URL including any base path. Use the same session header. Omitted without accessible artwork.
+          example: /meowmusic/v1/tracks/01932210-2177-7222-ae98-12bcc7a8db00/cover
         playable: {type: boolean, description: At least one accessible indexed file for this recording}
         role: {type: string}
         disc: {type: integer}
@@ -272,6 +319,11 @@ components:
         references:
           type: array
           items: {$ref: '#/components/schemas/Reference'}
+        durationMs:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Optional duration in milliseconds for recordings, including those without audio.
         credits:
           type: array
           description: Artists credited on an album or track
