@@ -319,7 +319,7 @@ fun SearchScreen() {
         max(scrolled, rise.value).coerceIn(0f, 1f)
     }
 
-    val (explore, retryExplore) = rememberLoad("explore") { source.explore() }
+    val (explore, _) = rememberLoad("explore") { source.explore() }
     val moodsAbove = rememberMoods().isNotEmpty()
     val covers = remember(explore) {
         (explore as? Load.Ready<Explore>)?.value?.sections?.flatMap { s -> s.items.filter { it is Album || (it is Track && it.kind == MediaKind.SONG) } }?.map { it.artwork }.orEmpty()

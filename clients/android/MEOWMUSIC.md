@@ -11,10 +11,10 @@ Git subtree с `--squash`. Сохраняются [лицензия](LICENSE) и
 
 В каталоге `clients/android` с JDK 17+ и настроенным ANDROID_HOME нужны
 Android SDK Platform 37.0, Build Tools 36.0.0, NDK 28.2.13676358 и CMake 3.22.1.
-Для телефона arm64 под Windows выполните
+Для сборки и установки под Windows выполните
 
 ```powershell
-.\gradlew.bat :sources:meowmusic:test :app:assembleDebug -Pandroid.injected.build.abi=arm64-v8a
+.\gradlew.bat :sources:meowmusic:test :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 

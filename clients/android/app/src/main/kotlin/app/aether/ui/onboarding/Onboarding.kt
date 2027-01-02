@@ -116,7 +116,6 @@ fun Onboarding(onDone: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
     val session by container.account.session.collectAsStateWithLifecycle()
-    val lyrics by container.settings.timedLyrics.collectAsStateWithLifecycle()
     val wanted = remember {
         buildList {
             add(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE)

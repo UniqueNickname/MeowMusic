@@ -94,7 +94,7 @@ class MeowMusic(client: OkHttpClient, private val session: () -> Session?) : Mus
             put("password", password)
         }.toString().toRequestBody("application/json".toMediaType())
         val response = request(Request.Builder().url("$base/auth/login").post(credentials).build())
-        val token = Json.parseToJsonElement(response).jsonObject.text("token")
+        val token = Json.parseToJsonElement(response).jsonObject.optional("token").orEmpty()
         require(token.isNotBlank() && token.all { it.code in 33..126 })
         Session(base, username, token)
     }
@@ -162,7 +162,11 @@ class MeowMusic(client: OkHttpClient, private val session: () -> Session?) : Mus
         val record = entity(page) as Album
         val related = page.getValue("related").jsonArray.mapNotNull { entity(it.jsonObject, AlbumRef(record.title, id)) }
         val credits = related.filterIsInstance<Artist>().map { ArtistRef(it.name, it.id) }
-        AlbumPage(record.copy(artists = credits.ifEmpty { record.artists }), related.filterIsInstance<Track>())
+        val facts = listOfNotNull(record.type, record.year?.toString()).joinToString(" · ")
+        AlbumPage(
+            record.copy(artists = credits.ifEmpty { record.artists }, subtitle = facts.ifBlank { null }),
+            related.filterIsInstance<Track>(),
+        )
     }
 
     override suspend fun artist(id: MediaId) = authenticated {
@@ -178,7 +182,7 @@ class MeowMusic(client: OkHttpClient, private val session: () -> Session?) : Mus
 
     override suspend fun stream(id: MediaId, efficient: Boolean): Outcome<Stream> {
         val active = session() ?: return Outcome.Err(SourceError.AuthRequired)
-        return authenticated { page("track", id).getValue("playable").jsonPrimitive.boolean }.let {
+        return call { active.page("track", id).getValue("playable").jsonPrimitive.boolean }.let {
             when (it) {
                 is Outcome.Err -> it
                 is Outcome.Ok -> if (it.value) Outcome.Ok(Stream("${active.base}$API/tracks/${id.key}/stream", cacheKey = "track:${id.value}"))
