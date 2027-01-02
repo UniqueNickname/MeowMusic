@@ -69,6 +69,7 @@ def prepare_source(out):
     shutil.copytree(ROOT / "meowmusic", workspace / "meowmusic", symlinks=True)
     subprocess.run(["git", "apply", f"--directory={src.relative_to(repo).as_posix()}",
                     "server/meowmusic/mount.patch"], cwd=repo, check=True)
+    shutil.copyfile(ROOT / "meowmusic/adapter.go.in", src / "cmd/meowmusic.go")
     return src
 
 

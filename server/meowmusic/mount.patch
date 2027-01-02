@@ -1,11 +1,11 @@
 diff --git a/cmd/root.go b/cmd/root.go
 --- a/cmd/root.go
 +++ b/cmd/root.go
-@@ -11,2 +11,3 @@
-+	"github.com/UniqueNickname/MeowMusic/server/meowmusic"
- 	"github.com/go-chi/chi/v5/middleware"
- 	"github.com/navidrome/navidrome/conf"
-@@ -139,2 +140,3 @@
+@@ -139,2 +139,7 @@
  		a := CreateServer()
-+		meowmusic.Mount(a, conf.Server().BasePath)
++		catalog, err := mountCatalog(ctx, a)
++		if err != nil {
++			return err
++		}
++		defer catalog.Close()
  		a.MountRouter("Native API", consts.URLPathNativeAPI, CreateNativeAPIRouter(ctx))

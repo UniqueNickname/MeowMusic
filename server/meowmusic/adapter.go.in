@@ -1,0 +1,63 @@
+// Compiled in Navidrome's cmd package in the isolated build tree.
+package cmd
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+
+	mm "github.com/UniqueNickname/MeowMusic/server/meowmusic"
+	"github.com/navidrome/navidrome/conf"
+	"github.com/navidrome/navidrome/core/ffmpeg"
+	"github.com/navidrome/navidrome/core/stream"
+	"github.com/navidrome/navidrome/log"
+	"github.com/navidrome/navidrome/model"
+	"github.com/navidrome/navidrome/model/request"
+	"github.com/navidrome/navidrome/server"
+)
+
+func mountCatalog(ctx context.Context, host mm.Host) (*mm.Catalog, error) {
+	cfg := conf.Server()
+	catalog, err := mm.Open(ctx, filepath.Join(cfg.DataFolder.String(), "catalog.db"))
+	if err != nil {
+		return nil, err
+	}
+	ds := CreateDataStore()
+	streamer := stream.NewMediaStreamer(ds, ffmpeg.New(), stream.GetTranscodingCache())
+	mm.Mount(host, cfg.BasePath, mm.API{
+		Catalog:      catalog,
+		Authenticate: func(next http.Handler) http.Handler { return server.Authenticator(ds)(server.JWTRefresher(next)) },
+		Admin:        func(ctx context.Context) bool { u, ok := request.UserFrom(ctx); return ok && u.IsAdmin },
+		Lookup: func(ctx context.Context, id string) (mm.File, error) {
+			mf, err := ds.MediaFile().Get(ctx, id)
+			if errors.Is(err, model.ErrNotFound) {
+				return mm.File{}, sql.ErrNoRows
+			}
+			if err != nil {
+				return mm.File{}, err
+			}
+			if mf.Missing {
+				return mm.File{}, sql.ErrNoRows
+			}
+			info, err := os.Stat(mf.AbsolutePath())
+			if err != nil || !info.Mode().IsRegular() || info.Size() != mf.Size {
+				return mm.File{}, sql.ErrNoRows
+			}
+			return mm.File{Format: mf.Suffix, Size: mf.Size, Bitrate: mf.BitRate, Serve: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				s, err := streamer.NewStream(r.Context(), mf, stream.Request{Format: "raw"})
+				if err != nil {
+					http.NotFound(w, r)
+					return
+				}
+				defer s.Close()
+				if _, err = s.Serve(r.Context(), w, r); err != nil {
+					log.Warn(r, "MeowMusic stream interrupted", err)
+				}
+			})}, nil
+		},
+	})
+	return catalog, nil
+}
