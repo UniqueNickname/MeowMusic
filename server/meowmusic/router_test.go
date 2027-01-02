@@ -18,7 +18,7 @@ func (h *testHost) MountRouter(_ string, path string, handler http.Handler) {
 func TestMount(t *testing.T) {
 	for _, base := range []string{"", "/music"} {
 		var host testHost
-		Mount(&host, base)
+		Mount(&host, base, API{Authenticate: func(h http.Handler) http.Handler { return h }})
 		if host.path != "/meowmusic/v1" {
 			t.Fatalf("unexpected mount point %q", host.path)
 		}

@@ -1,13 +1,356 @@
 openapi: 3.0.3
 info:
   title: MeowMusic
-  version: 1.0.0
+  version: 1.2.0
+  description: Use the server URL including any configured Navidrome base path.
+security:
+  - Navidrome: []
 paths:
+  /auth/login:
+    post:
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+      responses:
+        '200':
+          description: Navidrome session
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: {type: string}
+                  isAdmin: {type: boolean}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /meowmusic/v1/health:
     get:
       operationId: checkMeowMusic
-      summary: Проверить доступность встроенного обработчика MeowMusic
       security: []
       responses:
-        '204':
-          description: Обработчик доступен на HTTP-сервере Navidrome.
+        '204': {description: Server listening}
+  /meowmusic/v1/search:
+    get:
+      operationId: searchCatalog
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+        - name: offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+      responses:
+        '200':
+          description: Confirmed names matching the normalized substring
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Item'}
+        '400': {description: Invalid query or pagination}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /meowmusic/v1/artists/{id}:
+    get:
+      operationId: getArtist
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200': {$ref: '#/components/responses/Page'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Absent'}
+  /meowmusic/v1/albums/{id}:
+    get:
+      operationId: getAlbum
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200': {$ref: '#/components/responses/Page'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Absent'}
+  /meowmusic/v1/tracks/{id}:
+    get:
+      operationId: getTrack
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200': {$ref: '#/components/responses/Page'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Absent'}
+  /meowmusic/v1/groups/{id}:
+    get:
+      operationId: getGroup
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200': {$ref: '#/components/responses/Page'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Absent'}
+  /meowmusic/v1/tracks/{id}/cover:
+    get:
+      operationId: getTrackCover
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Original artwork for an accessible indexed file
+          content:
+            'image/*':
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Absent'}
+  /meowmusic/v1/albums/{id}/cover:
+    get:
+      operationId: getAlbumCover
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Original artwork for an accessible indexed file
+          content:
+            'image/*':
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Absent'}
+  /meowmusic/v1/tracks/{id}/stream:
+    get:
+      operationId: streamTrack
+      description: Pass the same session header on every Media3 request including seeks.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - name: Range
+          in: header
+          schema: {type: string, example: bytes=0-4095}
+      responses:
+        '200':
+          description: Original audio
+          content:
+            '*/*':
+              schema: {type: string, format: binary}
+        '206':
+          description: Requested bytes
+          headers:
+            Content-Range:
+              schema: {type: string}
+          content:
+            '*/*':
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/Absent'}
+        '416': {description: Range not satisfiable}
+  /meowmusic/v1/entries:
+    post:
+      operationId: createEntry
+      summary: Publish confirmed metadata as administrator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Entry'}
+      responses:
+        '201':
+          description: Created canonical entity
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: {type: string, format: uuid}
+        '400': {description: Invalid entry}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {description: Administrator required}
+        '409': {description: Constraint violation or duplicate reference}
+  /meowmusic/v1/entries/{id}:
+    patch:
+      operationId: enrichEntry
+      summary: Enrich confirmed names or references as administrator
+      description: |
+        Repeating the same patch returns 204. Names match on name, language,
+        script, source and category. Set preferred to true on one variant to
+        replace the current choice. False or omitted preserves the preference.
+        Multiple distinct preferred variants return 400. A reference owned by
+        another entity of this kind in the same source and scope rejects the whole patch.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                names:
+                  type: array
+                  items: {$ref: '#/components/schemas/Name'}
+                references:
+                  type: array
+                  items: {$ref: '#/components/schemas/Reference'}
+      responses:
+        '204': {description: Metadata saved}
+        '400': {description: Invalid metadata}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {description: Administrator required}
+        '404': {$ref: '#/components/responses/Absent'}
+        '409': {description: External reference belongs to another entity}
+  /meowmusic/v1/tracks/{id}/files:
+    put:
+      operationId: bindMedia
+      summary: Confirm a Navidrome index link as administrator
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mediaId]
+              properties:
+                mediaId: {type: string, description: Navidrome media file ID}
+                replace: {type: string, description: Previous media file ID for this track}
+      responses:
+        '204': {description: Bound}
+        '400': {description: Invalid binding}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {description: Administrator required}
+        '404': {$ref: '#/components/responses/Absent'}
+        '409': {description: File already linked to another track}
+components:
+  securitySchemes:
+    Navidrome:
+      type: apiKey
+      in: header
+      name: X-ND-Authorization
+      description: 'Bearer <token> from /auth/login'
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  responses:
+    Unauthorized: {description: Session required or expired}
+    Absent: {description: Unknown entity or no accessible file}
+    Page:
+      description: Canonical metadata and related entities
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Page'}
+  schemas:
+    Kind:
+      type: string
+      enum: [artist, album, track, group]
+    Name:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1}
+        language: {type: string}
+        script: {type: string}
+        category: {type: string, default: original, example: international}
+        preferred: {type: boolean, default: false}
+        source: {type: string, default: manual}
+    Item:
+      type: object
+      required: [id, kind, title, playable]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {$ref: '#/components/schemas/Kind'}
+        title: {type: string}
+        durationMs:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Recording duration in milliseconds when known. Catalog values take precedence over file tags.
+        artist:
+          type: string
+          description: Credited display names for a track or album, falling back to the accessible track artist.
+        album:
+          type: string
+          description: Album title in the current album context, otherwise first canonical edition by ID or file album.
+        coverUrl:
+          type: string
+          description: Append to the configured server base URL including any base path. Use the same session header. Omitted without accessible artwork.
+          example: /meowmusic/v1/tracks/01932210-2177-7222-ae98-12bcc7a8db00/cover
+        playable: {type: boolean, description: At least one accessible indexed file for this recording}
+        role: {type: string}
+        disc: {type: integer}
+        position: {type: integer}
+    Page:
+      allOf:
+        - {$ref: '#/components/schemas/Item'}
+        - type: object
+          required: [names, related]
+          properties:
+            names:
+              type: array
+              items: {$ref: '#/components/schemas/Name'}
+            related:
+              description: Credits with roles, editions and track appearances ordered by disc and position
+              type: array
+              items: {$ref: '#/components/schemas/Item'}
+            date: {type: string}
+            type: {type: string}
+            censorship: {type: string, enum: [unknown, clean, explicit]}
+    Entry:
+      type: object
+      required: [kind, names]
+      properties:
+        kind: {$ref: '#/components/schemas/Kind'}
+        names:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/Name'}
+        references:
+          type: array
+          items: {$ref: '#/components/schemas/Reference'}
+        durationMs:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Optional duration in milliseconds for recordings, including those without audio.
+        credits:
+          type: array
+          description: Artists credited on an album or track
+          items:
+            type: object
+            required: [artist, role]
+            properties:
+              artist: {type: string, format: uuid}
+              role: {type: string}
+        tracks:
+          type: array
+          description: Album track list
+          items:
+            type: object
+            required: [track, disc, position]
+            properties:
+              track: {type: string, format: uuid}
+              disc: {type: integer, minimum: 1}
+              position: {type: integer, minimum: 1}
+        group: {type: string, format: uuid, description: Release group ID for an album}
+        date: {type: string, description: Release date}
+        type: {type: string, description: Release type}
+        censorship: {type: string, enum: [unknown, clean, explicit], description: Recording only}
+    Reference:
+      type: object
+      required: [source, id]
+      properties:
+        source: {type: string}
+        scope: {type: string}
+        id: {type: string}

@@ -4,17 +4,31 @@ import json
 import os
 import secrets
 import socket
+import struct
 import subprocess
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.parse
 import urllib.request
 import wave
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
 from run import command
+
+
+def cover_png():
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data +
+                struct.pack(">I", zlib.crc32(tag + data)))
+
+    header = struct.pack(">IIBBBBB", 128, 128, 8, 2, 0, 0, 0)
+    rows = (b"\x00" + b"\x23\x45\x67" * 128) * 128
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+            chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 @contextmanager
@@ -71,11 +85,52 @@ class LocalLibrary(unittest.TestCase):
             time.sleep(0.1)
         self.fail("Startup scan did not index MeowProbe.wav")
 
+    def catalog(self, path, method="GET", body=None, **headers):
+        req = urllib.request.Request(
+            self.url + "/meowmusic/v1" + path, method=method,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={"X-ND-Authorization": "Bearer " + self.token,
+                     "Content-Type": "application/json", **headers})
+        return self.http.open(req, timeout=10)
+
+    def check_catalog(self, song, expected):
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            self.http.open(self.url + "/meowmusic/v1/search?q=Probe", timeout=10)
+        self.assertEqual(err.exception.code, 401)
+        entry = dict(kind="track", names=[dict(name="MeowProbe")])
+        with self.catalog("/entries", "POST", entry) as res:
+            recording = json.load(res)["id"]
+        self.assertNotEqual(song, recording)
+        path = "/tracks/" + recording
+        with self.catalog("/search?q=probe") as res:
+            self.assertEqual(json.load(res), [dict(id=recording, title="MeowProbe",
+                                                  kind="track", playable=False)])
+        with self.catalog(path + "/files", "PUT", dict(mediaId=song)) as res:
+            self.assertEqual(res.status, 204)
+        # Navidrome's artwork worker can finish after the media index.
+        for _ in range(100):
+            with self.catalog(path) as res:
+                page = json.load(res)
+            if page.get("coverUrl"):
+                break
+            time.sleep(0.1)
+        self.assertGreater(page["durationMs"], 0)
+        self.assertEqual(page.get("coverUrl"), "/meowmusic/v1" + path + "/cover")
+        with self.catalog(path + "/cover") as res:
+            self.assertTrue(res.headers["Content-Type"].startswith("image/"))
+            self.assertTrue(res.read())
+        with self.catalog(path + "/stream", Range="bytes=40-95") as res:
+            self.assertEqual(res.status, 206)
+            self.assertEqual(res.read(), expected[40:96])
+        return path
+
     def test_scan_stream_and_restart(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)
             music = state / "music"
             music.mkdir()
+            if os.environ.get("MEOWMUSIC_TEST_INTEGRATED") == "1":
+                (music / "cover.png").write_bytes(cover_png())
             track = music / "MeowProbe.wav"
             with wave.open(str(track), "wb") as wav:
                 wav.setparams((1, 2, 44100, 0, "NONE", ""))
@@ -91,7 +146,11 @@ class LocalLibrary(unittest.TestCase):
                                              headers={"Content-Type": "application/json"})
                 with self.http.open(req, timeout=10) as res:
                     self.assertTrue(200 <= res.status < 300)
+                    self.token = json.load(res)["token"]
                 song = self.search()
+                integrated = os.environ.get("MEOWMUSIC_TEST_INTEGRATED") == "1"
+                if integrated:
+                    path = self.check_catalog(song, expected)
                 url = self.api("stream", id=song, format="raw")
                 with self.http.open(url, timeout=10) as res:
                     self.assertEqual(res.read(), expected)
@@ -110,6 +169,15 @@ class LocalLibrary(unittest.TestCase):
             self.assertEqual(header[18:20], b"\x02\x02")
             with running(state) as self.url:
                 self.assertEqual(self.search(), song)
+                if integrated:
+                    with self.catalog(path) as res:
+                        self.assertTrue(json.load(res)["playable"])
+                    track.unlink()
+                    with self.catalog(path) as res:
+                        self.assertFalse(json.load(res)["playable"])
+                    with self.assertRaises(urllib.error.HTTPError) as err:
+                        self.catalog(path + "/stream")
+                    self.assertEqual(err.exception.code, 404)
 
 
 if __name__ == "__main__":
