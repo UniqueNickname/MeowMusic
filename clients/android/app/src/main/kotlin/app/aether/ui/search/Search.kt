@@ -366,7 +366,9 @@ fun SearchScreen() {
             item(key = "browse-moods") { MoodShelf("Browse by mood") }
             when (explore) {
                 Load.Loading -> item(key = "loading") { Loading() }
-                is Load.Failed -> item(key = "failed") { Notice(explore.title, explore.body, action = "Try again", onAction = retryExplore) }
+                is Load.Failed -> item(key = "failed") {
+                    Notice("Search MeowMusic", "Find artists, albums and songs above. Charts and moods are unavailable.")
+                }
                 is Load.Ready -> {
                     if (explore.value.links.isNotEmpty()) sections(listOf(FeedSection("Ways in", explore.value.links, strapline = "Explore", style = SectionStyle.GRID)), topSpace = 32.dp)
                     // The catalogue's own wall of moods is the shelf above again: it's here only if that couldn't be had.

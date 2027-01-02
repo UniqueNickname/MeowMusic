@@ -13,26 +13,21 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/**
- * The listener's signed-in YouTube Music session: the cookies Google's own sign-in page left (AETHER
- * never sees a password). Sealed at rest with a key that lives in the phone's Keystore and never
- * leaves it, so the session can't be read off the phone's storage. Signing out forgets it.
- */
+/** Keystore-sealed server URL, username and session token. */
 class Account(context: Context) {
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
-    private val _cookies = MutableStateFlow(open())
+    private val _session = MutableStateFlow(open())
 
-    /** The session's `Cookie` header, or null when signed out. */
-    val cookies: StateFlow<String?> = _cookies.asStateFlow()
+    val session: StateFlow<String?> = _session.asStateFlow()
 
-    fun signIn(cookieHeader: String) {
-        prefs.edit().putString(SEALED, seal(cookieHeader)).apply()
-        _cookies.value = cookieHeader
+    fun signIn(encoded: String) {
+        prefs.edit().putString(SEALED, seal(encoded)).apply()
+        _session.value = encoded
     }
 
     fun signOut() {
         prefs.edit().remove(SEALED).apply()
-        _cookies.value = null
+        _session.value = null
     }
 
     private fun key(): SecretKey {

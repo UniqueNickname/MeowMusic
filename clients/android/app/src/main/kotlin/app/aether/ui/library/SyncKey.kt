@@ -35,6 +35,7 @@ private const val DegreesPerSecond = 360f
 @Composable
 fun SyncKey(key: String, size: Dp = 50.dp) {
     val container = LocalContainer.current
+    if (app.aether.core.model.Capability.PLAYLISTS !in container.sources.primary.capabilities) return
     val actions = LocalActions.current
     val sync = container.playlistSync
     val links by sync.links.collectAsStateWithLifecycle()
@@ -76,6 +77,7 @@ fun SyncKey(key: String, size: Dp = 50.dp) {
 @Composable
 fun AdoptKey(playlist: Playlist, size: Dp = 50.dp) {
     val container = LocalContainer.current
+    if (app.aether.core.model.Capability.PLAYLISTS !in container.sources.primary.capabilities) return
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val signedIn by container.playlistSync.signedIn.collectAsStateWithLifecycle()

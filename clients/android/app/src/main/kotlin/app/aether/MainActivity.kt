@@ -13,12 +13,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import app.aether.core.designsystem.boot.BootFilm
 import app.aether.ui.AetherRoot
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private var updateCheck: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -36,12 +33,10 @@ class MainActivity : ComponentActivity() {
         if (coldStart && container.settings.onboarded.value) container.askHomeAhead()
         val systemReducesMotion = SystemSettings.Global.getFloat(contentResolver, SystemSettings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
         // Debug builds only: `--es aether.preview welcome` shows the welcome again without touching
-        // the listener's settings, so it can be looked at on a phone that has been through it;
-        // `--es aether.preview update` looks for an update as if this were an old version.
+        // the listener's settings, so it can be looked at on a phone that has been through it.
         val debug = packageName.endsWith(".debug")
         val preview = intent?.getStringExtra("aether.preview")
         val previewWelcome = debug && preview == "welcome"
-        if (debug && preview == "update") container.updates.checkNow(pretend = "0.0.1")
         if (debug && preview == "morph") previewMorph()
         if (debug) listeningCheck(intent)
         // From the home-screen widget or the player's notification: the app opens on Now Playing. Not when Android
@@ -78,16 +73,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(EXTRA_NOW_PLAYING, false)) NowPlayingAsked.value = true
-        // Debug builds: the update preview works on a running app too.
-        if (packageName.endsWith(".debug") && intent.getStringExtra("aether.preview") == "update") {
-            (application as AetherApp).container.updates.checkNow(pretend = "0.0.1")
-        }
         if (packageName.endsWith(".debug") && intent.getStringExtra("aether.preview") == "morph") {
             setIntent(intent)
             previewMorph()
         }
-        // Debug builds: playlist sync checked live against the signed-in account (src/debug/SyncCheck.kt).
-        if (packageName.endsWith(".debug")) SyncCheck.handle(intent, (application as AetherApp).container, this)
         // Debug builds: Now Playing's light changed to other colours, as a new song would change it, and back to the cover's own the next time, with no song changed.
         if (packageName.endsWith(".debug") && intent.getStringExtra("aether.preview") == "light") {
             app.aether.ui.player.AmbientPreview.turn.intValue++
@@ -135,28 +124,6 @@ class MainActivity : ComponentActivity() {
         app.aether.player.AutomixState.preview(lifecycleScope, from.id.value, to.id.value, 10f)
     }
 
-    override fun onStart() {
-        super.onStart()
-        // A quiet look for a newer AETHER, once the opening has played and the room has settled.
-        val updates = (application as AetherApp).container.updates
-        updateCheck?.cancel()
-        updateCheck = lifecycleScope.launch {
-            delay(UpdateCheckAfterMs)
-            updates.autoCheck()
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        // Back from Android's page that lets AETHER install updates: carry on with the one waiting.
-        (application as AetherApp).container.updates.resumed()
-    }
-
-    override fun onStop() {
-        updateCheck?.cancel()
-        super.onStop()
-    }
-
     companion object {
         /** An intent's ask to open on Now Playing (the home-screen widget's, and the player's notification's). */
         const val EXTRA_NOW_PLAYING = "aether.nowplaying"
@@ -166,8 +133,5 @@ class MainActivity : ComponentActivity() {
 
         /** Per process: coming back to a running app never replays the boot. */
         private var booted = false
-
-        /** Long enough for the boot film and the first room to have the screen to themselves. */
-        private const val UpdateCheckAfterMs = 6_000L
     }
 }

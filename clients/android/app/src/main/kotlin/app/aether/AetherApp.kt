@@ -1,11 +1,7 @@
 package app.aether
 
-import app.aether.sources.canvas.CommunityCanvas
-import app.aether.sources.canvas.CanvasHttp
-import app.aether.sources.canvas.CanvasChain
 import app.aether.core.model.CanvasProvider
 import app.aether.ui.player.isVideo
-import app.aether.output.LosslessOutput
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
@@ -30,11 +26,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
-import app.aether.sources.youtube.YouTubeSource
-import app.aether.sources.youtube.YouTubeStreamResolver
 import app.aether.ui.common.Catalog
 import app.aether.ui.common.HomeKey
-import app.aether.ytmusic.YouTubeMusic
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -47,35 +40,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 import app.aether.core.lyrics.FileLyricsCache
-import app.aether.core.lyrics.LrclibProvider
-import app.aether.core.lyrics.LyricsHttp
 import app.aether.core.lyrics.LyricsRepository
 import app.aether.core.lyrics.LyricsChain
 import app.aether.core.lyrics.LyricsRequest
 import app.aether.core.lyrics.LyricsResult
 import app.aether.core.lyrics.LrcWriter
-import app.aether.core.lyrics.LyricsProvider
-import app.aether.core.lyrics.LrcRed
-import app.aether.core.lyrics.BiniLyrics
-import app.aether.core.lyrics.BetterLyrics
-import app.aether.core.lyrics.LyricsPlus
-import app.aether.core.lyrics.Unison
-import app.aether.core.lyrics.KuGou
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 import app.aether.player.Downloads
 import app.aether.sources.local.LocalSource
 import app.aether.core.data.Account
-import app.aether.ytmusic.WebSession
-import app.aether.sources.addon.AddonSource
+import app.aether.sources.meowmusic.*
 import app.aether.core.model.AlbumArtProvider
 import app.aether.core.model.ArtistArtProvider
-import app.aether.sources.apple.AppleArt
-import app.aether.sources.apple.ArtHttp
 import kotlinx.coroutines.launch
 import app.aether.update.UpdateCenter
 import app.aether.transfer.Transfer
@@ -83,7 +63,21 @@ import app.aether.transfer.Transfer
 /** Everything the app is made of, built once. Screens reach it through `LocalContainer`. */
 class Container(app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val account = Account(app)
+    fun session() = account.session.value?.let(Session::decode)
     val http: OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .addNetworkInterceptor(MediaAuthorization(::session))
+        .addInterceptor { chain ->
+            val url = chain.request().url
+            // No direct requests to upstream metadata, lyrics or update services.
+            val base = session()?.base
+            if (base != null && url.toString().startsWith("$base/meowmusic/v1/")) {
+                chain.proceed(chain.request())
+            } else {
+                throw java.io.IOException("Not a MeowMusic endpoint")
+            }
+        }
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
@@ -93,18 +87,10 @@ class Container(app: Application) {
     val library = Library(database)
     val queueStore = DatabaseQueueStore(database)
 
-    /** The listener's YouTube Music session, if they've signed in (sealed with the Keystore). */
-    val account = Account(app)
-
-    private val language = { Locale.getDefault().language.ifBlank { "en" } }
-    private val region = { Locale.getDefault().country.takeIf { it.length == 2 } ?: "US" }
-    val youtube = YouTubeSource(
-        YouTubeMusic(language = language, region = region, session = { account.cookies.value?.let(WebSession::parse) }),
-        YouTubeStreamResolver(http, region),
-    )
+    val meow = MeowMusic(OkHttpClient(), ::session)
     // Kept songs written out to the Music folder are AETHER's own: listed under Kept, not twice.
     val local = LocalSource(app) { uri -> downloads.files.isKept(uri) }
-    val sources = SourceManager(listOf(youtube, local), primaryId = youtube.id)
+    val sources = SourceManager(listOf(meow, local), primaryId = meow.id)
     val catalog = Catalog()
 
     /** Home's page, asked for while the opening film plays: Home finds the answer waiting. */
@@ -163,130 +149,25 @@ class Container(app: Application) {
     /** Playlists in and out: files, public playlists' links, AETHER's own file (core:transfer). */
     val transfer by lazy { Transfer(app, scope, library, sources, local, http, online) { updates.version } }
 
-    /** Whether a lossless-capable output is connected, for addons that ask for one (BitChord's test). */
-    val losslessOutput = LosslessOutput.also { it.init(app) }
-
-    /** Connects [address] as one of the listener's sources: the addon, or why not. */
-    suspend fun connectAddon(address: String) =
-        AddonSource.connect(address, http, { settings.addonChoices(address) }, { losslessOutput.capable })
-
-    private val reconnecting = kotlinx.coroutines.sync.Mutex()
-
-    /**
-     * Every saved source not yet connected, asked again. At launch the phone may not be online yet, or
-     * an addon's server may be waking: one that doesn't answer then is asked when the connection comes
-     * back and every two minutes after, never left out for the rest of the session.
-     */
-    fun reconnectAddons() {
-        scope.launch(Dispatchers.IO) {
-            if (!reconnecting.tryLock()) return@launch
-            try {
-                settings.addons.value.filter { sources.of(AddonSource.idFor(it)) == null }.forEach { address ->
-                    (connectAddon(address) as? Outcome.Ok)?.value?.let(sources::register)
-                }
-            } finally {
-                reconnecting.unlock()
-            }
-        }
+    // API v1 supplies static cover URLs only. Keep the existing UI fallback to the
+    // cover and local lyrics without sending the listener's catalogue to other services.
+    val artistArt: ArtistArtProvider = object : ArtistArtProvider {
+        override fun cached(id: String) = null
+        override suspend fun find(id: String, name: String, titles: Collection<String>) = null
     }
-
-    init {
-        // The listener's own sources, reconnected by their addresses, and again until each answers.
-        reconnectAddons()
-        scope.launch { online.now.collect { up -> if (up) reconnectAddons() } }
-        scope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(120_000)
-                if (online.now.value && settings.addons.value.any { sources.of(AddonSource.idFor(it)) == null }) reconnectAddons()
-            }
-        }
+    val albumArt: AlbumArtProvider = object : AlbumArtProvider {
+        override fun cachedAlbum(id: String) = null
+        override suspend fun findAlbum(id: String, title: String, artist: String, artistId: String?) = null
     }
-
-    private val appleArt = AppleArt(
-        ArtHttp { url ->
-            withContext(Dispatchers.IO) {
-                http.newCall(Request.Builder().url(url).header("User-Agent", UserAgent).build()).execute().use {
-                    if (it.isSuccessful) it.body?.string() else null
-                }
-            }
-        },
-        File(app.cacheDir, "artist-art"),
-    )
-
-    /** An artist's portrait, lettering and film, kept on the phone; asked only with the listener's consent (the page checks). */
-    val artistArt: ArtistArtProvider = appleArt
-
-    /** An album's film and the lettering of who made it, on the same terms. */
-    val albumArt: AlbumArtProvider = appleArt
-
-    /**
-     * A song's moving cover: Apple Music's motion artwork (asked only with the listener's consent), then
-     * the community's index of looping covers (fetched whole and matched on the phone: nothing is sent).
-     */
-    val canvases: CanvasProvider = CanvasChain(
-        appleCached = appleArt::cachedSongFilm,
-        apple = appleArt::findSongFilm,
-        community = CommunityCanvas(
-            CanvasHttp { url ->
-                try {
-                    withContext(Dispatchers.IO) {
-                        http.newCall(Request.Builder().url(url).header("User-Agent", UserAgent).build()).execute().use {
-                            if (it.isSuccessful) it.body?.string() else null
-                        }
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
-            },
-        ),
-    )
-
-    /** Lyrics libraries are asked quickly: words that come after the second chorus are no use to anyone. */
-    private val lyricsHttp: LyricsHttp = object : LyricsHttp {
-        private val client = http.newBuilder().callTimeout(6, TimeUnit.SECONDS).connectTimeout(4, TimeUnit.SECONDS).build()
-        override suspend fun get(url: String): Pair<Int, String> = reply(url).let { it.code to it.body }
-        override suspend fun reply(url: String): LyricsHttp.Reply {
-            val request = Request.Builder().url(url).header("User-Agent", UserAgent).header("Accept", "application/json, text/xml, */*").build()
-            // Lyrics are asked from the screen: the answer is read on the I/O threads, not the main one.
-            return withContext(Dispatchers.IO) {
-                client.newCall(request).await().use { r ->
-                    LyricsHttp.Reply(r.code, r.body?.string().orEmpty(), r.header("Retry-After")?.toLongOrNull())
-                }
-            }
-        }
+    val canvases: CanvasProvider = object : CanvasProvider {
+        override fun cached(id: String, apple: Boolean) = null
+        override suspend fun find(id: String, title: String, artist: String, album: String?, apple: Boolean) = null
     }
-
-    private val lrclib = LrclibProvider(lyricsHttp)
-
-    /**
-     * The lyrics libraries, as BitChord and LastWave ask them: those that time words first (Apple's
-     * timings through lrc.red, BiniLyrics and BetterLyrics, then LyricsPlus and Unison), then those
-     * that time lines (LRCLIB, KuGou). All are asked at once and the best answer kept.
-     */
-    private val libraries: List<LyricsProvider> = listOf(
-        LrcRed(lyricsHttp),
-        BiniLyrics(lyricsHttp),
-        BetterLyrics(lyricsHttp),
-        LyricsPlus(lyricsHttp),
-        Unison(lyricsHttp),
-        lrclib,
-        KuGou(lyricsHttp),
-    )
-
-    /**
-     * Timed lyrics from the libraries above (PODIUM's lyrics layer, BitChord's sources), cached on the
-     * phone, asked only with the listener's consent and only of the libraries they leave on.
-     */
     val lyrics = LyricsRepository(
-        provider = LyricsChain({ libraries.filter { it.id !in settings.lyricsSourcesOff.value } }),
+        provider = LyricsChain({ emptyList() }),
         cache = FileLyricsCache(File(app.cacheDir, "lyrics")),
-        consent = { settings.timedLyrics.value },
+        consent = { false },
     )
-
-    /** Every library, in the order it's preferred, for Settings. */
-    val lyricsLibraries: List<LyricsProvider> get() = libraries
 }
 
 class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Factory {
@@ -305,8 +186,6 @@ class AetherApp : Application(), PlaybackEnvironment, SingletonImageLoader.Facto
         keepCoversOffline()
         // A widget whose cover couldn't be had is drawn again when the connection comes back (one that's whole isn't sent again).
         container.scope.launch { container.online.now.drop(1).collect { up -> if (up) app.aether.widget.MediaWidget.refresh(this@AetherApp) } }
-        container.playlistSync.start()
-        container.accountPlaylists.start()
         // Casting: the TVs on this Wi-Fi can be listed from the first screen, and AETHER's own receiver is
         // kept told what's playing.
         app.aether.player.cast.CastController.ensureStarted(this)

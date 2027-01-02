@@ -370,7 +370,7 @@ class Transfer(
 
     enum class Format(val label: String, val detail: String, val mime: String, val extension: String) {
         AETHER("AETHER file", "Every song whole, for AETHER on this phone or another. Imported again, it adds only what's missing.", "application/json", "json"),
-        M3U("M3U playlist", "For other players: each song by name, with its YouTube Music link.", "application/vnd.apple.mpegurl", "m3u8"),
+        M3U("M3U playlist", "Track names and MeowMusic IDs.", "application/vnd.apple.mpegurl", "m3u8"),
         CSV("Spreadsheet", "A CSV of titles, artists, albums, lengths and links.", "text/csv", "csv"),
     }
 

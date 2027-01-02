@@ -89,38 +89,19 @@ import app.aether.ui.common.rememberLoad
 import app.aether.ui.common.sections
 import app.aether.ui.common.stableKey
 import app.aether.ui.detail.sleeveTracks
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import app.aether.core.designsystem.component.CaptionName
 import app.aether.ui.common.ShelfSpace
 import app.aether.ui.common.rememberSongMark
 
-/**
- * What a search found: the catalogue's results, and its songs alone, asked for at the same moment
- * because the mixed results hold only a few songs, and songs come first.
- */
-internal class Found(val results: SearchResults, val songs: List<Track>, val moreSongs: PageToken?)
+internal class Found(val results: SearchResults)
 
-private suspend fun find(source: MusicSource, words: String, filter: SearchFilter?): Outcome<Found> {
-    if (filter != null) return when (val r = source.search(words, filter)) {
-        is Outcome.Ok -> Outcome.Ok(Found(r.value, emptyList(), null))
-        is Outcome.Err -> r
+private suspend fun find(source: MusicSource, words: String, filter: SearchFilter?): Outcome<Found> =
+    when (val result = source.search(words, filter)) {
+        is Outcome.Ok -> Outcome.Ok(Found(result.value))
+        is Outcome.Err -> result
     }
-    return coroutineScope {
-        val alone = async { source.searchSongs(words).valueOrNull() }
-        val mixed = source.search(words, null)
-        val songs = alone.await()
-        when (mixed) {
-            is Outcome.Ok -> Outcome.Ok(Found(mixed.value, songs?.items.orEmpty(), songs?.next))
-            // The songs alone still answer a search whose mixed half didn't.
-            is Outcome.Err ->
-                if (songs != null && songs.items.isNotEmpty()) Outcome.Ok(Found(SearchResults(emptyList(), emptyList(), null), songs.items, songs.next))
-                else mixed
-        }
-    }
-}
 
 /** What was found, sorted into what the page shows, with whatever more of it has been asked for since. */
 @Stable
@@ -129,10 +110,10 @@ private class Sheet(val found: Found, val chosen: SearchFilter?) {
 
     // The mixed results' songs are the catalogue's best guesses and lead; the songs asked for alone fill in
     // after them, and fill in what the mixed results left out.
-    private val listed = listedSongs(items, found.songs)
+    private val listed = listedSongs(items, emptyList())
     val videos = items.filterIsInstance<Track>().filter { it.kind == MediaKind.MUSIC_VIDEO || it.kind == MediaKind.VIDEO }
-    val artists = items.filterIsInstance<Artist>()
-    val albums = items.filterIsInstance<Album>()
+    val artists get() = all.filterIsInstance<Artist>()
+    val albums get() = all.filterIsInstance<Album>()
     val playlists = items.filterIsInstance<Playlist>()
     val podcasts = items.filterIsInstance<Podcast>() + items.filterIsInstance<Track>().filter { it.kind == MediaKind.EPISODE }
     val nothing = items.isEmpty() && listed.isEmpty()
@@ -141,7 +122,7 @@ private class Sheet(val found: Found, val chosen: SearchFilter?) {
     val songsOnly = chosen != null && items.isNotEmpty() && items.all { it is Track && it.kind == MediaKind.SONG }
 
     private var further by mutableStateOf(emptyList<MediaEntity>())
-    private var next by mutableStateOf(if (chosen == null) found.moreSongs else found.results.next)
+    private var next by mutableStateOf(found.results.next)
 
     /** The songs are listed whole, not only the first few. */
     var opened by mutableStateOf(chosen != null)
@@ -159,7 +140,7 @@ private class Sheet(val found: Found, val chosen: SearchFilter?) {
         if (asking) return
         asking = true
         try {
-            val page = (if (chosen == null) source.searchSongs(words, token) else source.searchMore(words, token)).valueOrNull()
+            val page = source.searchMore(words, token).valueOrNull()
             if (page == null) {
                 // Not answered this time: left to be asked for again, but not at once.
                 delay(NotAnsweredMs)
@@ -278,7 +259,7 @@ internal fun Results(
                     item(key = "songs") { Box(each) { Group("Songs") } }
                     sleeveTracks(if (sheet.opened) songs else songs.take(SongsAtFirst), "song", head = false, each = each, onPlay = onSong)
                     // First the songs already found, then the catalogue's further pages of them.
-                    if (if (sheet.opened) sheet.hasMore else songs.size > SongsAtFirst || sheet.hasMore) item(key = "more songs") {
+                    if (!sheet.opened && songs.size > SongsAtFirst) item(key = "more songs") {
                         Box(each.fillMaxWidth().padding(top = 14.dp), contentAlignment = Alignment.Center) {
                             GlassPill(if (sheet.asking) "Finding more" else "More songs", small = true, onClick = {
                                 if (!sheet.opened && songs.size > SongsAtFirst) sheet.opened = true
@@ -297,6 +278,11 @@ internal fun Results(
                 group("Videos", sheet.videos, wide = true)
                 group("Playlists", sheet.playlists)
                 group("Podcasts", sheet.podcasts)
+                if (sheet.hasMore) item(key = "more") {
+                    GlassPill(if (sheet.asking) "Loading" else "More results", onClick = {
+                        scope.launch { sheet.more(source, words) }
+                    })
+                }
             }
         }
         if (sheet != null && sheet.chosen != null && sheet.asking) item(key = "further") { Loading() }

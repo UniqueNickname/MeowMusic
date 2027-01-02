@@ -27,6 +27,10 @@ object M3u {
             val words = listOfNotNull(oneLine(t.artistLine).takeIf { it.isNotEmpty() }, oneLine(t.title)).joinToString(" - ")
             append("#EXTINF:").append(seconds).append(',').append(words).append('\n')
             t.album?.title?.let { append("#EXTALB:").append(oneLine(it)).append('\n') }
+            if (t.id.source == "meowmusic") {
+                append(t.id.value).append('\n')
+                continue
+            }
             val id = if (t.id.source == "ytm") YouTubeLinks.videoId(t.id.value) else null
             append(id?.let(YouTubeLinks::link) ?: searchLink(t)).append('\n')
         }

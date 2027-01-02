@@ -224,7 +224,19 @@ fun HomeScreen() {
         when (load) {
             Load.Loading -> item(key = "loading") { Loading(Modifier.padding(top = 40.dp, bottom = DockClearance)) }
             is Load.Failed -> item(key = "failed") {
-                Notice(load.title, load.body, action = "Try again", onAction = retry)
+                if (app.aether.core.model.Capability.HOME !in source.capabilities) {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val session by container.account.session.collectAsStateWithLifecycle()
+                    if (session == null) {
+                        Notice("MeowMusic", "Connect to your server to search and play music.", action = "Sign in") {
+                            context.startActivity(app.aether.ui.account.SignInActivity.intent(context))
+                        }
+                    } else {
+                        Notice("MeowMusic", "Server recommendations are unavailable.", action = "Search") {
+                            actions.nav.select(Tab.Discover)
+                        }
+                    }
+                } else Notice(load.title, load.body, action = "Try again", onAction = retry)
             }
             is Load.Ready -> {
                 items(shelves.feed, key = { it.key }) { SectionBlock(it.section) }

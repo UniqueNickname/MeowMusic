@@ -302,8 +302,7 @@ fun ArtistScreen(id: MediaId) {
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(HeadKeysApart, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
                         GlassCircle(Glyph.Shuffle, "Shuffle", { actions.shuffle(a.topTracks) }, size = HeadKey)
                         GlassButton("Play", onClick = {
-                            val first = a.topTracks.firstOrNull() ?: return@GlassButton
-                            actions.play(listOf(first))
+                            actions.play(a.topTracks.filter { it.available })
                         })
                         GlassPill(if (followed) "Following" else "Follow", Modifier.height(HeadKey), icon = if (followed) Glyph.Check else Glyph.Plus, lit = followed,
                             onClick = { scope.launch { container.library.follow(a.artist, !followed) } })
@@ -365,7 +364,7 @@ private fun FeedPage(title: String?, load: Load<Feed>, retry: () -> Unit, whole:
             is Load.Failed -> item { Notice(load.title, load.body, action = "Try again", onAction = retry) }
             is Load.Ready -> {
                 // A page the service sends with nothing on it says so, rather than standing blank.
-                if (load.value.sections.all { it.items.isEmpty() }) item { Notice("Nothing here", "YouTube Music sent this page with nothing on it. Try again later.", action = "Try again", onAction = retry) }
+                if (load.value.sections.all { it.items.isEmpty() }) item { Notice("Nothing here", "MeowMusic sent this page with nothing on it. Try again later.", action = "Try again", onAction = retry) }
                 val n = staged.value
                 sections(load.value.sections, topSpace = 48.dp, whole = whole, count = n)
                 if (n == Int.MAX_VALUE) item(key = "colophon") { Colophon() }

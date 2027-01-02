@@ -238,8 +238,13 @@ class Actions(
     /** Plays [tracks] from [index]. A single track brings its radio with it, as YouTube Music does. */
     fun play(tracks: List<Track>, index: Int = 0) {
         if (tracks.isEmpty()) return
-        container.scope.launch { container.library.remember(tracks) }
-        playback.play(tracks, index)
+        if (tracks.getOrNull(index)?.available != true) {
+            keep.note("No accessible file on MeowMusic")
+            return
+        }
+        val playable = tracks.filter { it.available }
+        container.scope.launch { container.library.remember(playable) }
+        playback.play(playable, tracks.take(index).count { it.available })
         // What plays on after them is the engine's to add (BitChord's AutoPlay, in the service). A song
         // chosen with no artist is told who it's by from the catalogue's own answer for it.
         tracks.getOrNull(index)?.takeIf { it.bare }?.let { t -> container.scope.launch { container.sources.of(t.id)?.upNext(t)?.let { (it as? Outcome.Ok)?.value?.tracks?.let { r -> mend(t, r) } } } }
@@ -270,7 +275,7 @@ class Actions(
 
     fun shuffle(tracks: List<Track>) {
         if (tracks.isEmpty()) return
-        play(tracks.shuffled(), 0)
+        play(tracks.filter { it.available }.shuffled(), 0)
     }
 
     /** Opens what an item is: a track plays, everything else is a page. */

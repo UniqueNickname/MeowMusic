@@ -25,17 +25,4 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)
-    // Only for liveImport: matching a real page's songs against YouTube Music, live.
-    testImplementation(project(":sources:youtube"))
-    testImplementation(libs.kotlinx.coroutines.core)
-    testImplementation(libs.okhttp)
-}
-
-// A saved playlist page, every song looked for on YouTube Music live (needs the network).
-// ./gradlew :core:transfer:liveImport -Ppage=/path/to/page.html -Pkind=spotify|apple
-tasks.register<JavaExec>("liveImport") {
-    group = "verification"
-    classpath = sourceSets["test"].runtimeClasspath
-    mainClass.set("app.aether.core.transfer.LiveImportKt")
-    args = listOfNotNull(providers.gradleProperty("page").orNull, providers.gradleProperty("kind").orNull)
 }

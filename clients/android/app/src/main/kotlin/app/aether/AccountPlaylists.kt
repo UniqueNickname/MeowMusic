@@ -39,7 +39,7 @@ class AccountPlaylists(
 
     fun start() {
         scope.launch(Dispatchers.IO) {
-            combine(account.cookies, online.now) { cookies, up -> (cookies != null) to up }
+            combine(account.session, online.now) { cookies, up -> (cookies != null) to up }
                 .distinctUntilChanged()
                 .collect { (signedIn, up) ->
                     if (!signedIn) forget() else if (up) sync()

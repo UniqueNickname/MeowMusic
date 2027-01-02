@@ -99,7 +99,7 @@ val MastheadStyle = Type.Inscription.copy(fontSize = 68.sp, lineHeight = 76.sp, 
  * The first visit: dark water at night, moving slowly, light catching its ripples in silver (a
  * filmed sea, in black and white, looping with no seam). The wordmark the boot film
  * handed over sits in the middle, where the film left it, a line of small capitals beneath. At the
- * foot, three keys of the tab bar's glass, refracting the water: YouTube Music (optional), timed
+ * foot, three keys of the tab bar's glass, refracting the water: MeowMusic (optional), timed
  * lyrics, and offline. Each asks for what it needs only when touched. Then Enter.
  */
 @Composable
@@ -115,7 +115,7 @@ fun Onboarding(onDone: () -> Unit, modifier: Modifier = Modifier) {
             words.animateTo(1f, Motion.fluid(1.1f, 1f))
         }
     }
-    val session by container.account.cookies.collectAsStateWithLifecycle()
+    val session by container.account.session.collectAsStateWithLifecycle()
     val lyrics by container.settings.timedLyrics.collectAsStateWithLifecycle()
     val wanted = remember {
         buildList {
@@ -183,18 +183,11 @@ fun Onboarding(onDone: () -> Unit, modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 WelcomeKey(
-                    title = "YouTube Music",
-                    line = if (session != null) "Your home, library and mixes" else "Optional: your home, library and mixes",
+                    title = "MeowMusic",
+                    line = if (session != null) "Connected to your server" else "Connect to your server",
                     state = if (session != null) "Signed in" else "Sign in",
                     on = session != null,
                     onClick = { if (session == null) context.startActivity(SignInActivity.intent(context)) },
-                )
-                WelcomeKey(
-                    title = "Timed lyrics",
-                    line = "Words in time, from LRCLIB's open library",
-                    state = if (lyrics) "On" else "Off",
-                    on = lyrics,
-                    onClick = { container.settings.setTimedLyrics(!lyrics) },
                 )
                 WelcomeKey(
                     title = "Offline",

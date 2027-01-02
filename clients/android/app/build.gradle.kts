@@ -23,7 +23,7 @@ android {
     namespace = "app.aether"
     compileSdk = 37
     defaultConfig {
-        applicationId = "app.aether"
+        applicationId = "app.meowmusic"
         minSdk = 29
         targetSdk = 36
         // major * 1,000,000 + minor * 1,000 + patch, so it only ever rises.
@@ -97,11 +97,8 @@ dependencies {
     implementation(project(":core:lyrics"))
     implementation(project(":core:transfer"))
     implementation(project(":player"))
-    implementation(project(":sources:youtube"))
+    implementation(project(":sources:meowmusic"))
     implementation(project(":sources:local"))
-    implementation(project(":sources:addon"))
-    implementation(project(":sources:apple"))
-    implementation(project(":sources:canvas"))
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

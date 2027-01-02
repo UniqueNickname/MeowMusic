@@ -96,7 +96,7 @@ class PlaylistSync(
     /** The lists being brought into step right now. */
     val syncing: StateFlow<Set<String>> = _syncing.asStateFlow()
 
-    val signedIn: StateFlow<Boolean> = account.cookies.map { it != null }.stateIn(scope, SharingStarted.Eagerly, account.cookies.value != null)
+    val signedIn: StateFlow<Boolean> = account.session.map { it != null }.stateIn(scope, SharingStarted.Eagerly, account.session.value != null)
 
     private val _notes = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
@@ -125,7 +125,7 @@ class PlaylistSync(
         }
         // Signed in and online: every list that's on, brought up to date (and again each time the phone is back).
         scope.launch {
-            combine(account.cookies, online.now) { cookies, up -> cookies != null && up }
+            combine(account.session, online.now) { cookies, up -> cookies != null && up }
                 .distinctUntilChanged()
                 .collect { ready ->
                     if (!ready) return@collect
@@ -215,7 +215,7 @@ class PlaylistSync(
 
     private suspend fun run(key: String) {
         val link = links.value[key] ?: return
-        if (!link.on || account.cookies.value == null) return
+        if (!link.on || account.session.value == null) return
         val source = sources.primary
         _syncing.update { it + key }
         try {

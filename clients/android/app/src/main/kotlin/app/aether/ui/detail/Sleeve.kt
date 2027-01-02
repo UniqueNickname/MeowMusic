@@ -116,11 +116,11 @@ fun SleeveActions(tracks: List<Track>, saved: Boolean?, onSave: (() -> Unit)?, f
     val done = allKept || followed
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HeadKeysApart)) {
         GlassCircle(Glyph.Shuffle, "Shuffle", { ask { actions.shuffle(it) } }, size = HeadKey)
-        GlassButton("Play", onClick = { ask { actions.play(it, 0) } })
+        GlassButton("Play", onClick = { ask { songs -> actions.play(songs.filter { it.available }) } })
         when {
             third != null -> third()
             saved != null && onSave != null -> GlassCircle(if (saved) Glyph.HeartFilled else Glyph.Heart, if (saved) "Saved" else "Save", onSave, size = HeadKey, lit = saved)
-            else -> GlassCircle(Glyph.Plus, "Add to queue", { ask { actions.playback.addToQueue(it) } }, size = HeadKey)
+            else -> GlassCircle(Glyph.Plus, "Add to queue", { ask { actions.playback.addToQueue(it.filter { song -> song.available }) } }, size = HeadKey)
         }
         if (keepKey) GlassCircle(
             if (done) Glyph.Check else Glyph.Download,
@@ -131,7 +131,8 @@ fun SleeveActions(tracks: List<Track>, saved: Boolean?, onSave: (() -> Unit)?, f
                         container.keepSync.stop(follows!!)
                         actions.keep.note("New songs won't be kept")
                     }
-                    else -> ask { songs ->
+                    else -> ask { all ->
+                        val songs = all.filter { it.available }
                         if (!allKept) container.downloads.keep(songs)
                         if (follows != null && songs.isNotEmpty()) {
                             container.keepSync.follow(follows, songs)
@@ -253,7 +254,7 @@ private fun SleeveRow(track: Track, first: Boolean, lengths: Boolean, artists: B
         // grotesk, who in the serif.
         SongLine(
             track.title,
-            if (artists) track.artistLine else null,
+            if (!track.available) "Unavailable" else if (artists) track.artistLine else null,
             track.explicit,
             RowStyle,
             ByStyle,

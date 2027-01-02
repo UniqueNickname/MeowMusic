@@ -51,10 +51,6 @@ import kotlinx.coroutines.launch
 import app.aether.ui.common.Colophon
 import androidx.compose.ui.platform.LocalContext
 import app.aether.ui.account.SignInActivity
-import app.aether.core.model.Outcome
-import app.aether.core.model.SourceError
-import app.aether.sources.addon.AddonSource
-import app.aether.ui.common.NameDialog
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -87,29 +83,18 @@ fun SettingsScreen() {
     val reduce by settings.reduceMotion.collectAsStateWithLifecycle()
     val artwork by settings.artwork.collectAsStateWithLifecycle()
     val simpleGlass by settings.simpleGlass.collectAsStateWithLifecycle()
-    val timedLyrics by settings.timedLyrics.collectAsStateWithLifecycle()
-    val artistArt by settings.artistArt.collectAsStateWithLifecycle()
     val lyricsStyle by settings.lyricsStyle.collectAsStateWithLifecycle()
     val fullScreen by settings.fullScreen.collectAsStateWithLifecycle()
-    val songVideo by settings.songVideo.collectAsStateWithLifecycle()
     val coverWords by settings.coverWords.collectAsStateWithLifecycle()
     val castLyrics by settings.castLyrics.collectAsStateWithLifecycle()
     val romanise by settings.romanise.collectAsStateWithLifecycle()
     val latinFirst by settings.latinFirst.collectAsStateWithLifecycle()
     val coverLight by settings.coverLight.collectAsStateWithLifecycle()
-    val sourcesOff by settings.lyricsSourcesOff.collectAsStateWithLifecycle()
-    val updatesAutomatic by container.updates.automatic.collectAsStateWithLifecycle()
     val phoneFolders by container.local.folders.collectAsStateWithLifecycle()
     val phoneChoice by container.local.selection.collectAsStateWithLifecycle()
     val actions = LocalActions.current
     LaunchedEffect(Unit) { if (container.local.hasPermission() && phoneFolders == null) container.local.refresh() }
-    val session by container.account.cookies.collectAsStateWithLifecycle()
-    val sources by container.sources.added.collectAsStateWithLifecycle()
-    val addresses by container.settings.addons.collectAsStateWithLifecycle()
-    var adding by remember { mutableStateOf(false) }
-    var connecting by remember { mutableStateOf(false) }
-    var addError by remember { mutableStateOf<String?>(null) }
-    val choices by settings.addonChoices.collectAsStateWithLifecycle()
+    val session by container.account.session.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lyricsFolders by settings.lyricsFolders.collectAsStateWithLifecycle()
     // Android's own folder picker: the folder chosen is read, nothing else, until it's removed here.
@@ -136,14 +121,15 @@ fun SettingsScreen() {
             Section("Account") {
                 Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Words(
-                        "YouTube Music",
-                        if (session != null) "Signed in. Home, your library and mixes are your own."
-                        else "Sign in on Google's own page for your Home, library and mixes. AETHER never sees your password.",
+                        "MeowMusic",
+                        if (session != null) "Signed in as ${container.session()?.username} at ${container.session()?.base}"
+                        else "Sign in to search and play your server catalogue.",
                         Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(WordsToKey))
                     if (session != null) {
                         GlassPill("Sign out", small = true, onClick = {
+                            if (container.playback.state.value.pausable) container.playback.toggle()
                             container.account.signOut()
                             container.catalog.clear()
                         })
@@ -151,31 +137,7 @@ fun SettingsScreen() {
                         GlassPill("Sign in", small = true, lit = true, onClick = { context.startActivity(SignInActivity.intent(context)) })
                     }
                 }
-                Rule()
-            }
-        }
-        item {
-            Section("Sources") {
-                Words(
-                    "Your own sources",
-                    "Add a source by its address: your own server, or a library that speaks the addon protocol BitChord and LastWave use. For a song from YouTube Music, your sources are asked first for an exact copy (the same recording, the same length); the first that has one plays it, lossless when it is, and YouTube Music plays whatever they don't have. AETHER plays open media only, and ships no sources.",
-                    Modifier.padding(vertical = 18.dp),
-                )
-                val output by container.losslessOutput.state.collectAsStateWithLifecycle()
-                addresses.forEach { address ->
-                    val connected = sources.firstOrNull { (it as? AddonSource)?.address == address } as? AddonSource
-                    AddedSource(
-                        address, connected, choices[address].orEmpty(), output,
-                        onChoose = { key, value -> settings.setAddonChoice(address, key, value) },
-                        onRetry = { container.reconnectAddons() },
-                        onOutputChanged = { container.losslessOutput.refresh() },
-                    ) {
-                        settings.removeAddon(address)
-                        container.sources.unregister(AddonSource.idFor(address))
-                    }
-                }
-                addError?.let { Txt(it, Type.Meta, color = Ink.Grey, modifier = Modifier.padding(top = 12.dp)) }
-                GlassPill(if (connecting) "Asking…" else "Add a source", icon = Glyph.Plus, onClick = { if (!connecting) adding = true }, modifier = Modifier.padding(vertical = 18.dp))
+                Paragraph("Use Discover to search. Recommendations, radio, lyrics, videos, Connect and playlist sync are unavailable on this server. Likes, playlists, downloads and history stay on this phone after sign-out.")
                 Rule()
             }
         }
@@ -226,21 +188,6 @@ fun SettingsScreen() {
         }
         item {
             Section("Now Playing") {
-                Toggle(
-                    "Timed lyrics",
-                    "Words in time with the song, word by word where a library has them, from the lyrics libraries below. They're asked together and the best answer is kept; asking sends a song's title, artist, album and length, nothing else. Off, the music service's own words are shown.",
-                    timedLyrics,
-                ) { settings.setTimedLyrics(!timedLyrics) }
-                if (timedLyrics) {
-                    Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 9.dp)) {
-                        Txt("Libraries", Type.Label, color = Ink.Grey, upper = true, modifier = Modifier.padding(bottom = 7.dp))
-                        container.lyricsLibraries.forEach { library ->
-                            val on = library.id !in sourcesOff
-                            Switched(library.attribution.name, LibraryNotes[library.id], on, 9.dp) { settings.setLyricsSource(library.id, !on) }
-                        }
-                    }
-                    Rule()
-                }
                 Choice(
                     title = "How lyrics are drawn",
                     detail = "Verse sets the song as a page that's sung, each word lighting as it's sung; touch a line to go to it. Constellations sets each word as a star in a night sky. Line writes the song by hand, as one unbroken line.",
@@ -275,14 +222,9 @@ fun SettingsScreen() {
                     "Behind Now Playing, the cover's own colours as soft light across the top of the screen, moving slowly while the song plays and changing with each song. Off, Now Playing is black, with only a faint glow of the cover, as it was.",
                     coverLight,
                 ) { settings.setCoverLight(!coverLight) }
-                Toggle(
-                    "Song video",
-                    "A song's cover gives way to its short film, in colour, looping, once it has loaded at its best: Apple Music's, for the albums it has one for (with Artist and album art on; asking Apple sends the song's title and artist, nothing else), or one from the community's index of looping covers (a list of a few hundred songs, fetched whole and matched on the phone: nothing about what you play is sent). A music video plays as itself, in step with the music. The video key on Now Playing switches it too. Not loaded on a slow connection or the data saver.",
-                    songVideo,
-                ) { settings.setSongVideo(!songVideo) }
                 Choice(
                     title = "The cover",
-                    detail = "How the print is shown on Now Playing. A song that has a music video plays it in the cover's place when you press the video key there.",
+                    detail = "How the print is shown on Now Playing.",
                     options = listOf("Original", "Mono", "Halftone", "ASCII", "Dither"),
                     selected = artwork.mod(ArtTreatment.Cycle.size),
                     onSelect = { settings.setArtwork(it) },
@@ -290,20 +232,11 @@ fun SettingsScreen() {
             }
         }
         item {
-            Section("Artists and albums") {
-                Toggle(
-                    "Artist and album art",
-                    "A portrait, the artist's own lettering and a short film at the head of their page, and an album's moving cover at the head of its, from Apple Music's public pages, for those who have them. It also asks what kind of music your most played artists make, for your Profile. Asking sends the artist's name and the album's title; nothing else. Off, or on the data saver for the films, a page uses what the source gives.",
-                    artistArt,
-                ) { settings.setArtistArt(!artistArt) }
-            }
-        }
-        item {
             Section("Your data") {
                 Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Words(
                         "Your playlists",
-                        "Bring playlists in from a file or a public playlist's link (Spotify, Apple Music, M3U, CSV, AETHER's own), or keep every one of yours, and your liked songs, in one AETHER file. Nothing is ever doubled.",
+                        "Import a file or export your local playlists and liked songs. Public links are unavailable.",
                         Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(WordsToKey))
@@ -315,32 +248,6 @@ fun SettingsScreen() {
                 Rule()
                 Erase("Listening history", "Everything you've played, gone from this phone.") { scope.launch { container.library.clearHistory() } }
                 Erase("Recent searches", "What you've looked for on Discover.") { scope.launch { container.library.clearSearches() } }
-            }
-        }
-        item {
-            Section("Software update") {
-                if (container.updates.looksByItself) {
-                    Toggle(
-                        "Look for updates",
-                        "When AETHER opens, it asks GitHub, at most every few hours, whether there's a newer release, and offers it. Nothing about you goes with the question. The update is checked against the release and signed like your AETHER before Android is asked to install it.",
-                        updatesAutomatic,
-                    ) { container.updates.setAutomatic(!updatesAutomatic) }
-                }
-                Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Words(
-                        "AETHER ${container.updates.version}",
-                        if (container.updates.looksByItself) "The version on this phone." else "A test build: it looks for updates only when asked, and a release installs from GitHub.",
-                        Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(WordsToKey))
-                    GlassPill("Check now", small = true, onClick = { container.updates.checkNow() })
-                }
-                Rule()
-            }
-        }
-        item {
-            Section("Privacy") {
-                Paragraph("AETHER has no analytics and no accounts. Your likes, playlists and history stay on this phone. The only requests it makes are the ones that load pages and play music; if you leave them on, the ones for timed lyrics, song video, artist and album art, and a newer AETHER; and, when you paste a playlist's link to bring it in, the one for that playlist's public page, asked for as AETHER. The music on the phone is read on the phone.")
             }
         }
         item {
@@ -370,122 +277,6 @@ fun SettingsScreen() {
         item(key = "colophon") { Colophon() }
     }
     if (importing) app.aether.ui.library.ImportPane(onClose = { importing = false })
-    if (adding) NameDialog("Source address", "https://", hint = "https://", address = true, onDone = { typed ->
-        adding = false
-        val address = typed.trim()
-        if (address in addresses) {
-            addError = "That source is already in your list."
-            return@NameDialog
-        }
-        connecting = true
-        scope.launch {
-            when (val r = container.connectAddon(address)) {
-                is Outcome.Ok -> {
-                    container.sources.register(r.value)
-                    settings.addAddon(address)
-                    addError = null
-                }
-                is Outcome.Err -> addError = when (val e = r.error) {
-                    is SourceError.NotPlayable -> e.reason ?: "That address didn't answer as a source."
-                    SourceError.Network, SourceError.Offline -> "That address didn't answer. Check it, and your connection, and try again."
-                    is SourceError.Server -> "That address answered, but not as a source${e.code?.let { " (it said $it)" }.orEmpty()}."
-                    else -> "That address didn't answer as a source."
-                }
-            }
-            connecting = false
-        }
-    }, onDismiss = { adding = false })
-}
-
-/**
- * A source the listener added: its name, where it is (the host alone: the rest of an address can
- * carry their token), how it's doing in its own words, and each setting it declares as a choice on the
- * bar of glass. One that asks for a lossless output says whether one is connected, and offers the
- * Nearby devices permission when that's all that stands between Bluetooth headphones and an answer.
- */
-@Composable
-private fun AddedSource(
-    address: String,
-    source: AddonSource?,
-    chosen: Map<String, String>,
-    output: app.aether.output.LosslessOutput.State,
-    onChoose: (String, String) -> Unit,
-    onRetry: () -> Unit,
-    onOutputChanged: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    val host = remember(address) { AddonSource.base(address)?.host ?: address }
-    // Read so the row follows the source as it's asked: an error, a rest, an answer.
-    val changes = (source?.changes ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsStateWithLifecycle()
-    changes.value
-    val wantsLossless = source?.manifest?.requiresLosslessOutput == true
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { onOutputChanged() }
-    val associate = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { onOutputChanged() }
-    var companionTrouble by remember { mutableStateOf<String?>(null) }
-    val nearbyGranted = android.os.Build.VERSION.SDK_INT < 31 ||
-        androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        val state = when {
-            source == null -> "Not reachable just now, at $host. Asked again when the connection's back."
-            wantsLossless && !output.capable -> "$host. It asks to be used only with an output that carries lossless audio: wired or USB headphones, HDMI, or Bluetooth on LDAC, LHDC or aptX Lossless. " +
-                when {
-                    output.bluetoothCodec != null -> "Your headphones are on ${output.bluetoothCodec}, so it waits."
-                    output.bluetoothCodecUnknown && !nearbyGranted -> "Android tells AETHER your headphones' codec only with Nearby devices."
-                    output.needsCompanion -> "Android names your headphones' codec only to an app it knows them by: allow AETHER once, and it can tell when they play over LDAC."
-                    output.bluetoothCodecUnknown -> "Android hasn't named your headphones' codec yet: it does when they connect."
-                    else -> "None is connected, so it waits."
-                } + (companionTrouble?.let { " ($it)" }.orEmpty())
-            source.trouble != null -> "$host. Resting: ${source.trouble}"
-            source.lastError != null -> "$host. Its last answer: \u201c${source.lastError}\u201d"
-            wantsLossless -> "$host. Lossless output connected${output.bluetoothCodec?.let { " ($it)" }.orEmpty()}: asked first for exact copies of songs from YouTube Music."
-            else -> "$host. Asked first for exact copies of songs from YouTube Music."
-        }
-        Words(source?.name ?: "A source", state, Modifier.weight(1f))
-        Spacer(Modifier.width(WordsToKey))
-        Column(horizontalAlignment = Alignment.End) {
-            if (source == null) {
-                GlassPill("Try again", small = true, onClick = onRetry)
-                Spacer(Modifier.height(10.dp))
-            }
-            if (wantsLossless && output.bluetoothCodecUnknown && !nearbyGranted) {
-                GlassPill("Nearby devices", small = true, lit = true, onClick = { ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT) })
-                Spacer(Modifier.height(10.dp))
-            } else if (wantsLossless && output.needsCompanion) {
-                GlassPill("Allow headphones", small = true, lit = true, onClick = {
-                    val address = app.aether.output.LosslessOutput.headphonesAddress
-                    if (address == null) {
-                        companionTrouble = "Android didn't say which headphones are connected."
-                    } else {
-                        app.aether.output.CodecCompanion.ask(
-                            context, address,
-                            onPending = { sender -> associate.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build()) },
-                            onDone = { companionTrouble = null; onOutputChanged() },
-                            onFailed = { why -> companionTrouble = why },
-                        )
-                    }
-                })
-                Spacer(Modifier.height(10.dp))
-            }
-            GlassPill("Remove", small = true, onClick = onRemove)
-        }
-    }
-    source?.manifest?.settings?.filter { it.type != app.aether.sources.addon.AddonSetting.Type.TEXT }?.forEach { setting ->
-        val options = when (setting.type) {
-            app.aether.sources.addon.AddonSetting.Type.SELECT -> setting.options
-            else -> listOf(app.aether.sources.addon.AddonSetting.Option("Off", "false"), app.aether.sources.addon.AddonSetting.Option("On", "true"))
-        }.take(4)
-        if (options.size < 2) return@forEach
-        // The quality a source is asked for is its best unless the listener chose another.
-        val value = chosen[setting.key]?.takeIf { v -> options.any { it.value == v } }
-            ?: (if (setting.key == app.aether.sources.addon.AddonManifest.QUALITY) options.first().value else setting.accept(null))
-        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-            Txt(setting.label, Type.Label, color = Ink.Grey, upper = true)
-            Spacer(Modifier.height(10.dp))
-            GlassSegments(options.map { it.label }, options.indexOfFirst { it.value == value }.coerceAtLeast(0), { i -> onChoose(setting.key, options[i].value) })
-        }
-    }
-    Rule()
 }
 
 /** A folder the listener chose, by its path below the storage's root ("Music/Lyrics"). */
@@ -493,17 +284,6 @@ private fun folderName(tree: String): String = runCatching {
     val id = android.provider.DocumentsContract.getTreeDocumentId(android.net.Uri.parse(tree))
     id.substringAfter(':').ifBlank { "the phone's storage" }
 }.getOrDefault("a folder")
-
-/** What each lyrics library is, in a line. */
-private val LibraryNotes = mapOf(
-    "lrcred" to "Apple Music's timings, syllable by syllable, found by the recording.",
-    "bini" to "The same timings, matched on the recording itself.",
-    "betterlyrics" to "Apple Music's timings, word by word, from the YouTube Music extension's library.",
-    "lyricsplus" to "Syllable by syllable from several catalogues, on community mirrors.",
-    "unison" to "Lyrics written and voted on by listeners.",
-    "lrclib" to "An open library of lyrics, timed by the line.",
-    "kugou" to "Timed by the line, and strong outside the English-speaking catalogue.",
-)
 
 @Composable
 private fun SettingsTitle(title: String, subtitle: String? = null) {
@@ -654,7 +434,7 @@ fun SoundScreen() {
         }
         item {
             SettingsRows {
-                Toggle("Data saver", "Lower-bitrate streams for metered networks. Off plays the best the source has.", efficient) { settings.setEfficient(!efficient) }
+                Toggle("Data saver", "Reduce background loading. MeowMusic streams original files only.", efficient) { settings.setEfficient(!efficient) }
                 Choice(
                     title = "Crossfade",
                     detail = "Fade one song into the next. Gapless albums and bit-perfect DAC playback stay uninterrupted.",
